@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.3.1a2](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.1a2) (2026-12-03)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.1a1...2.3.1a2)
+
+**Merged pull requests:**
+
+- ci: install the extras with ovos-plugin-manager 3 [\#257](https://github.com/OpenVoiceOS/ovos-audio/pull/257) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.3.1a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.1a1) (2026-11-27)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.0a1...2.3.1a1)
@@ -348,17 +356,9 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/1.1.1a1...1.1.1a2)
 
-**Merged pull requests:**
-
-- chore\(deps\): update dependency python to 3.14 [\#137](https://github.com/OpenVoiceOS/ovos-audio/pull/137) ([renovate[bot]](https://github.com/apps/renovate))
-
 ## [1.1.1a1](https://github.com/OpenVoiceOS/ovos-audio/tree/1.1.1a1) (2025-12-18)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/1.1.0...1.1.1a1)
-
-**Merged pull requests:**
-
-- chore: Configure Renovate [\#136](https://github.com/OpenVoiceOS/ovos-audio/pull/136) ([renovate[bot]](https://github.com/apps/renovate))
 
 ## [1.1.0](https://github.com/OpenVoiceOS/ovos-audio/tree/1.1.0) (2025-11-05)
 
