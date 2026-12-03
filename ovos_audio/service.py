@@ -261,10 +261,11 @@ class PlaybackService(Thread):
                    "listen": listen,
                    'tts_id': self.tts.plugin_id,
                    "utterance": utterance}
-        # The bus client mirrors this onto the legacy speak:b64_audio.response;
-        # a hand-emitted legacy reply would go on the wire twice.
+        # The bus client's emit_legacy flag mirrors this onto the legacy
+        # speak:b64_audio.response; a hand-emitted legacy reply would go on the wire twice.
         self.bus.emit(message.forward(SpecMessage.AUDIO_SPEECH, payload))
         if listen:
+            # OVOS-AUDIO-1 §3.4: re-open the remote client's mic, after the audio
             self.bus.emit(message.forward(SpecMessage.MIC_LISTEN))
 
         stopwatch.stop()
@@ -332,7 +333,7 @@ class PlaybackService(Thread):
             LOG.debug("skipping fallback TTS reload")
             return
 
-        if not ftts_m or ftts_m == tts_m:
+        if config.get("module", "") == config.get("fallback_module", "") or not config.get("fallback_module", ""):
             LOG.debug("Skipping fallback TTS init, fallback is empty or same as main TTS")
             return
 
@@ -401,6 +402,7 @@ class PlaybackService(Thread):
         speaking = self.is_speaking
         self.bus.emit(message.reply(SpecMessage.AUDIO_IS_SPEAKING,
                                     {"speaking": speaking}))
+        # legacy reply topic: the bus bridge does not mirror it
         self.bus.emit(message.reply("mycroft.audio.is_speaking",
                                     {"speaking": speaking}))
 
@@ -527,9 +529,10 @@ class PlaybackService(Thread):
 
     def init_messagebus(self):
         Configuration.set_config_update_handlers(self.bus)
-        # Spec topics only: the bus client mirrors each legacy topic
-        # (mycroft.stop, speak, mycroft.audio.*) onto its spec name.
-        self.bus.on('ovos.stop', self.handle_stop)
+        # Spec topics only: the bus client's modernize flag (OVOS_BUS_MODERNIZE)
+        # mirrors each legacy topic (mycroft.stop, speak, speak:b64_audio,
+        # mycroft.audio.*) onto its spec name. No legacy subscription exists here.
+        self.bus.on('ovos.stop', self.handle_stop)  # OVOS-STOP-1 §5.3
         self.bus.on(SpecMessage.AUDIO_STOP, self.handle_stop)
         self.bus.on(SpecMessage.AUDIO_IS_SPEAKING, self.handle_speak_status)
         self.bus.on(SpecMessage.AUDIO_QUEUE, self.handle_queue_audio)
