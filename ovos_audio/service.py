@@ -483,7 +483,6 @@ class PlaybackService(Thread):
             return
 
         ensure_volume = message.data.get("force_unmute", False)
-        duck_pulse_handled = bool(self.tts and self.tts.config.get("pulse_duck"))
         if ensure_volume:
             volume_poll: Message = self.bus.wait_for_response(Message("mycroft.volume.get"), timeout=0.3)
             volume = volume_poll.data.get("percent", 0) if volume_poll else 80

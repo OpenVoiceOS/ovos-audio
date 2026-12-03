@@ -65,8 +65,7 @@ class AudioService:
         self.ocp = OCPAudioBackend(ocp_config, bus=self.bus)
         try:
             self.ocp.player.validate_source = self.validate_source
-        except Exception as e:
-            # handle older OCP plugin versions
+        except Exception:  # OCP plugins before validate_source
             LOG.warning("old OCP version detected! please update 'ovos_plugin_common_play'")
 
     def find_default(self):
@@ -313,7 +312,7 @@ class AudioService:
         try:
             self.current.play(repeat)
             self.current.ocp_start()
-        except Exception as e:
+        except Exception:
             LOG.exception(f"failed to play with {self.current}")
             self.current.ocp_error()
         self.play_start_time = time.monotonic()
@@ -344,7 +343,7 @@ class AudioService:
                         prefered_service = s
                         LOG.debug(s.name + ' would be preferred')
                         break
-                except Exception as e:
+                except Exception:
                     LOG.error(f"failed to parse audio service name: {s}")
             else:
                 prefered_service = None
