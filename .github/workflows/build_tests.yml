@@ -56,13 +56,12 @@ jobs:
   # its newest PyPI release, or when an audio plugin entry point does not import.
   # The constraint file keeps opm 3 in the resolve (`>=` cannot go in
   # pre_install_pip: the reusable workflow expands it unquoted, a shell redirect).
-  # libmpv2 is the system library that ovos-media-plugin-mpv loads.
   extras_opm3:
     uses: OpenVoiceOS/gh-automations/.github/workflows/build-tests.yml@dev
     secrets: inherit
     with:
       python_versions: '["3.12"]'
-      system_deps: 'swig sox mpg123 libmpv2'
+      system_deps: 'swig sox mpg123'
       install_extras: '-c test/constraints/opm3.txt ovos-audio[extras] --find-links dist'
       extra_test_command: >-
         uv pip install pytest &&

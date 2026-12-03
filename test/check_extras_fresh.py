@@ -2,7 +2,8 @@
 
 Run it in an environment that holds ovos-audio[extras]. Prereleases count.
 A release is yanked when all its files are yanked. A package that ovos-audio
-caps in its own pyproject is compared with the newest release inside the cap.
+caps in its own pyproject, or that the constraint file of the job caps, is
+compared with the newest release inside the cap.
 """
 import json
 import sys
@@ -16,14 +17,18 @@ from packaging.utils import canonicalize_name
 from packaging.version import Version
 
 PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
+CONSTRAINTS = Path(__file__).resolve().parent / "constraints" / "opm3.txt"
 
 
-def own_specifiers(pyproject):
-    """Map each package name to the specifiers ovos-audio puts on it."""
+def own_specifiers(pyproject, constraints):
+    """Map each package name to the specifiers that ovos-audio and the
+    constraint file put on it."""
     project = tomllib.loads(pyproject.read_text())["project"]
     lines = project["dependencies"]
     for extra in project["optional-dependencies"].values():
         lines = lines + extra
+    lines = lines + [line.split("#")[0].strip() for line in constraints.read_text().splitlines()
+                     if line.split("#")[0].strip()]
     caps = {}
     for line in lines:
         req = Requirement(line)
@@ -53,13 +58,14 @@ def pypi_releases(name):
 
 
 def main():
-    caps = own_specifiers(PYPROJECT)
+    caps = own_specifiers(PYPROJECT, CONSTRAINTS)
     installed = {canonicalize_name(d.metadata["Name"]): d.version for d in distributions()}
     names = sorted(n for n in installed if n.startswith("ovos-") and n != "ovos-audio")
     stale = []
     for name in names:
-        want = newest(pypi_releases(name), caps.get(name, ()))
-        old = Version(installed[name]) < want
+        releases = pypi_releases(name)
+        want = newest(releases, caps.get(name, ()))
+        old = is_stale(installed[name], releases, caps.get(name, ()))
         print(f"{'STALE' if old else 'ok   '} {name} installed {installed[name]} newest {want}")
         if old:
             stale.append(name)
