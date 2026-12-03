@@ -10,7 +10,7 @@ from ovos_spec_tools import SpecMessage
 from ovos_config import Configuration
 from ovos_plugin_manager.g2p import OVOSG2PFactory
 from ovos_plugin_manager.templates.g2p import OutOfVocabulary, Grapheme2PhonemePlugin
-from ovos_plugin_manager.templates.tts import TTS
+from ovos_plugin_manager.templates.tts import TTS, TTSContext
 from ovos_utils.log import LOG
 from ovos_utils.sound import play_audio, get_sound_duration
 from time import time
@@ -112,13 +112,8 @@ class PlaybackThread(Thread):
         if self._processing_queue:
             self.end_audio(listen, message)
             self._processing_queue = False
-        # Clear cache for all attached tts objects
-        # This is basically the only safe time
-        try:
-            from ovos_plugin_manager.templates.tts import TTSContext
-            TTSContext.curate_caches()
-        except ImportError:
-            LOG.warning("failed to curate TTS cache. please update ovos-plugin-manager")
+        # the only safe time to curate the caches of all TTS objects
+        TTSContext.curate_caches()
         self.blink(0.2)
 
     def _play(self):
