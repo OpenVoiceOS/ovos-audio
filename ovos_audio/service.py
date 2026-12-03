@@ -2,7 +2,6 @@ import base64
 import json
 import os
 import warnings
-import os.path
 from hashlib import md5
 from os.path import exists
 from queue import Queue
@@ -56,14 +55,27 @@ def on_stopping():
 def tts_config_hash(tts_config: dict, module: str) -> int:
     """Hash what decides whether a TTS engine has to be rebuilt.
 
-    The plugin name takes part in the hash, not only its settings block. Two
-    plugins that carry no settings of their own both hash to an empty block, so
-    without the name a swap between them looks like no change and the old engine
-    keeps speaking until the service restarts.
+    The module name is part of the hash: two plugins with no settings block
+    hash the same block, and a swap between them must still rebuild.
     """
     return hash(json.dumps({"module": module,
                             "config": tts_config.get(module, {})},
                            sort_keys=True))
+
+
+def _lang_options(cfgs: dict, lang: str, blacklist) -> list:
+    blacklist = blacklist or []
+    opts = []
+    for engine, configs in cfgs.items():
+        if engine in blacklist:
+            continue
+        plugin_display_name = engine.replace("_", " ").replace("-", " ").title()
+        for voice in configs:
+            voice["plugin_name"] = plugin_display_name
+            voice["engine"] = engine
+            voice["lang"] = voice.get("lang") or lang
+            opts.append(voice)
+    return opts
 
 
 class PlaybackService(Thread):
@@ -134,60 +146,15 @@ class PlaybackService(Thread):
 
     @staticmethod
     def get_tts_lang_options(lang, blacklist=None):
-        """ returns a list of options to be consumed by an external UI
-        each dict contains metadata about the plugins
-
-        eg:
-          [{"engine": "ovos-tts-plugin-mimic3",
-          "offline": True,
-          "lang": "en-us",
-          "gender": "male",
-          "voice": "ap",
-          "display_name": "Alan Pope",
-          "plugin_name": 'OVOS TTS Plugin Mimic3'}]
-        """
-        blacklist = blacklist or []
-        opts = []
-        cfgs = get_tts_lang_configs(lang=lang, include_dialects=True)
-        for engine, configs in cfgs.items():
-            if engine in blacklist:
-                continue
-            # For Display purposes, we want to show the engine name without the underscore or dash and capitalized all
-            plugin_display_name = engine.replace("_", " ").replace("-", " ").title()
-            for voice in configs:
-                voice["plugin_name"] = plugin_display_name
-                voice["engine"] = engine
-                voice["lang"] = voice.get("lang") or lang
-                opts.append(voice)
-        return opts
+        """Voice configs for a UI, each with "engine", "lang" and "plugin_name" set."""
+        return _lang_options(get_tts_lang_configs(lang=lang, include_dialects=True),
+                             lang, blacklist)
 
     @staticmethod
     def get_g2p_lang_options(lang, blacklist=None):
-        """ returns a list of options to be consumed by an external UI
-        each dict contains metadata about the plugins
-
-        eg:
-          [{"engine": "ovos-g2p-plugin-mimic",
-          "offline": True,
-          "lang": "en-us",
-          "native_alphabet": "ARPA",
-          "display_name": "Mimic G2P",
-          "plugin_name": 'OVOS G2P Plugin Mimic'}]
-        """
-        blacklist = blacklist or []
-        opts = []
-        cfgs = get_g2p_lang_configs(lang=lang, include_dialects=True)
-        for engine, configs in cfgs.items():
-            if engine in blacklist:
-                continue
-            # For Display purposes, we want to show the engine name without the underscore or dash and capitalized all
-            plugin_display_name = engine.replace("_", " ").replace("-", " ").title()
-            for voice in configs:
-                voice["plugin_name"] = plugin_display_name
-                voice["engine"] = engine
-                voice["lang"] = voice.get("lang") or lang
-                opts.append(voice)
-        return opts
+        """G2P configs for a UI, each with "engine", "lang" and "plugin_name" set."""
+        return _lang_options(get_g2p_lang_configs(lang=lang, include_dialects=True),
+                             lang, blacklist)
 
     @staticmethod
     @deprecated("audio service moved to ovos-media", "0.1.0")
