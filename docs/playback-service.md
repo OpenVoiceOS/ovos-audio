@@ -122,7 +122,7 @@ When audio plays, or when a request is waiting or in synthesis, the stop clears 
 
 A dropped request queues no audio, so the `PlaybackThread` emits no end signal for it. When no audio plays and none waits in the queue, the service emits `ovos.audio.output.ended` for the dropped message, so that a sender that waits for the end of speech continues. It never emits `ovos.mic.listen` for a dropped request, also when the request had `expect_response`. When audio still plays or waits, the `PlaybackThread` emits the end signal when the queue is empty.
 
-While the request in synthesis is one that a stop cancelled, the `PlaybackThread` discards each audio entry that arrives in its queue. It does not play the entry, and it emits no start signal, no end signal and no `ovos.mic.listen` for it. An entry that started to play before the stop arrived is stopped by the queue clear, as for any speech that plays.
+While the request in synthesis is one that a stop cancelled, the `PlaybackThread` discards each audio entry that arrives in its queue. It does not play the entry, and it emits no start signal, no end signal and no `ovos.mic.listen` for it. An entry that started to play before the stop arrived is stopped by the queue clear, as for any speech that plays. The check runs one time, when the thread takes the entry. An entry that the thread takes at the moment the cancelled request ends can pass the check and play.
 
 ---
 
