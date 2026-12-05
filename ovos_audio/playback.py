@@ -31,6 +31,9 @@ class PlaybackThread(Thread):
         self.p = None
         self.bus = bus or None
         self._now_playing = None
+        # the service sets this: True while the audio that arrives belongs to
+        # a request that a stop cancelled
+        self.drop_incoming = lambda: False
         self._started = Event()
         self.tts_transform = TTSTransformersService(self.bus)
         self.g2p = None
@@ -189,6 +192,8 @@ class PlaybackThread(Thread):
             self._do_playback.wait()
             try:
                 data, visemes, listen, tts_id, message = self.queue.get(timeout=2)
+                if self.drop_incoming():
+                    continue
                 self._now_playing = (data, visemes, listen, tts_id, message)
                 self._play()
             except Empty:

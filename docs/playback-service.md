@@ -82,11 +82,15 @@ The fallback TTS is:
 
 Handles the `speak` bus event. Flow:
 
-1. Acquire `playback_lock`
-2. Extract `utterance` and `session` from the message
-3. Run `DialogTransformersService.transform()` to optionally rewrite the text
-4. Call `execute_tts(utterance, session_id, listen, message)`
-5. Report timing metrics
+1. Record the stop generation that is current on arrival, before the wait for `playback_lock`
+2. Acquire `playback_lock`
+3. Drop the request if a stop arrived since step 1 (see `handle_stop`)
+4. Extract `utterance` and `session` from the message
+5. Run `DialogTransformersService.transform()` to optionally rewrite the text
+6. Drop the request again if a stop arrived since step 1
+7. Call `execute_tts(utterance, session_id, listen, message)`
+8. If a stop arrived during synthesis, clear the playback queue and drop the request
+9. Report timing metrics
 
 ### `execute_tts(utterance, ident, listen, message)`
 
@@ -94,7 +98,7 @@ Calls `tts.execute()` with the utterance. On failure, falls back to `execute_fal
 
 ### `handle_queue_audio(message)`
 
-Queues a sound file or binary audio blob for playback in the TTS thread (serialised with speech). Accepts:
+Queues a sound file or binary audio blob for playback in the TTS thread (serialised with speech). A stop drops a sound that arrived before it and did not play yet, in the same way as for speech. Accepts:
 - `uri`: file path or resource URI
 - `binary_data`: hex-encoded byte string with optional `audio_ext`
 
@@ -110,7 +114,15 @@ The `utterance` can contain SSML, the same as on `speak`.
 
 ### `handle_stop(message)`
 
-Clears the `PlaybackThread` queue on `mycroft.stop`.
+Stops speech on `ovos.stop` and on `ovos.audio.stop` (legacy `mycroft.audio.speech.stop`). A stop applies to all sessions.
+
+Each stop increments a stop generation counter. A `speak` or `ovos.audio.queue` request that arrived under an older generation and has not played yet is dropped. This includes a request that waits for `playback_lock` and a request in synthesis. Speech that arrives after the stop plays normally. The bus runs each handler on its own pool thread, so a waiting request records its generation as soon as its handler starts.
+
+When audio plays, or when a request is waiting or in synthesis, the stop clears the `PlaybackThread` queue and emits `mycroft.stop.handled`. When nothing is pending, the stop does nothing and emits nothing.
+
+A dropped request queues no audio, so the `PlaybackThread` emits no end signal for it. When no audio plays and none waits in the queue, the service emits `ovos.audio.output.ended` for the dropped message, so that a sender that waits for the end of speech continues. It never emits `ovos.mic.listen` for a dropped request, also when the request had `expect_response`. When audio still plays or waits, the `PlaybackThread` emits the end signal when the queue is empty.
+
+While the request in synthesis is one that a stop cancelled, the `PlaybackThread` discards each audio entry that arrives in its queue. It does not play the entry, and it emits no start signal, no end signal and no `ovos.mic.listen` for it. An entry that started to play before the stop arrived is stopped by the queue clear, as for any speech that plays. The check runs one time, when the thread takes the entry. An entry that the thread takes at the moment the cancelled request ends can pass the check and play.
 
 ---
 
@@ -165,7 +177,8 @@ A decorator defined in `ovos_audio.utils` that guards bus handlers: if `validate
 
 | Event | When |
 |---|---|
-| `mycroft.stop.handled` | After TTS queue is cleared on stop |
+| `mycroft.stop.handled` | After a stop that found audio playing or a request pending |
+| `ovos.audio.output.ended` | Also for a request that a stop dropped, when no audio plays or waits |
 | `mycroft.audio.is_speaking` | In reply to `mycroft.audio.speak.status` |
 
 ## Spec conformance

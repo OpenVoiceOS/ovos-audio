@@ -199,6 +199,9 @@ class TestPlaybackHandlersDontCrashOnBadSound(unittest.TestCase):
         svc.bus = MagicMock()
         svc.playback_lock = Lock()
         svc.tts = None
+        svc._stop_generation = 0
+        svc._pending_requests = set()
+        svc._holder_arrived = None
         svc.validate_source = False
         return svc
 

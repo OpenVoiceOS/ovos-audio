@@ -184,7 +184,9 @@ def _make_svc(**kwargs):
     svc.fallback_tts = kwargs.get("fallback_tts")
     svc.disable_reload = kwargs.get("disable_reload", False)
     svc.disable_fallback = kwargs.get("disable_fallback", False)
-    svc._last_stop_signal = 0
+    svc._stop_generation = 0
+    svc._pending_requests = set()
+    svc._holder_arrived = None
     svc.dialog_transform = MagicMock()
     svc.playback_thread = MagicMock()
     svc.status = MagicMock()
