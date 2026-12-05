@@ -54,7 +54,8 @@ def _make_svc(tts=None, bus=None, validate_source=False):
     svc.fallback_tts = None
     svc.disable_reload = False
     svc.disable_fallback = False
-    svc._last_stop_signal = 0
+    svc._stop_generation = 0
+    svc._pending_requests = set()
     svc.dialog_transform = MagicMock()
     svc.dialog_transform.blacklisted_skills = []
     svc.dialog_transform.transform.side_effect = lambda dialog, context=None, sess=None: (dialog, context)
@@ -888,7 +889,6 @@ class TestAudio1DualNamespaceBehaviour(unittest.TestCase):
         svc = self._make_wired_svc()
         svc.tts.playback = MagicMock()
         svc.tts.playback._now_playing = ("x",)
-        svc._last_stop_signal = 0
         svc.bus.emit(Message(topic, {}))
         return svc.tts.playback.clear.called
 
