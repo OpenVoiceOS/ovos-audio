@@ -95,6 +95,8 @@ class PlaybackService(Thread):
         # bumped by every stop; a request that arrived under an older value is dropped
         self._stop_generation = 0
         self._pending_requests = set()
+        # generation on arrival of the request that holds playback_lock
+        self._holder_arrived = None
         self.validate_source = validate_source
 
         if not bus:
@@ -111,6 +113,7 @@ class PlaybackService(Thread):
         if TTS.queue is None:
             TTS.queue = Queue()
         self.playback_thread = PlaybackThread(TTS.queue, self.bus)
+        self.playback_thread.drop_incoming = self._holder_is_stopped
         self.playback_thread.start()
 
         try:
@@ -352,7 +355,7 @@ class PlaybackService(Thread):
         """
         # NOTE: lock is needed to avoid race conditions,
         # dont allow queuing until TTS synth finishes
-        with self._pending_request() as arrived, self.playback_lock:
+        with self._pending_request() as arrived:
             if arrived != self._stop_generation:
                 LOG.info("speech dropped, a stop arrived after it")
                 self._end_dropped(message)
@@ -406,15 +409,25 @@ class PlaybackService(Thread):
 
     @contextmanager
     def _pending_request(self):
-        """Mark a speech or sound request as waiting. Yields the stop generation
-        that was current on arrival."""
+        """Mark a speech or sound request as waiting, then hold playback_lock
+        for it. Yields the stop generation that was current on arrival."""
         token = object()
         arrived = self._stop_generation
         self._pending_requests.add(token)
         try:
-            yield arrived
+            with self.playback_lock:
+                self._holder_arrived = arrived
+                try:
+                    yield arrived
+                finally:
+                    self._holder_arrived = None
         finally:
             self._pending_requests.discard(token)
+
+    def _holder_is_stopped(self) -> bool:
+        """True while the request that queues audio arrived before a stop."""
+        arrived = self._holder_arrived
+        return arrived is not None and arrived != self._stop_generation
 
     def _end_dropped(self, message: Message):
         """Tell the sender of a dropped request that no audio will play for it.
@@ -607,7 +620,7 @@ class PlaybackService(Thread):
     def handle_queue_audio(self, message):
         """ Queue a sound file to play in speech thread
          ensures it doesnt play over TTS """
-        with self._pending_request() as arrived, self.playback_lock:
+        with self._pending_request() as arrived:
             if arrived != self._stop_generation:
                 LOG.info("sound dropped, a stop arrived after it")
                 self._end_dropped(message)

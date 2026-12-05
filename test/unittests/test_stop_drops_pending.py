@@ -80,6 +80,7 @@ class TestStopDropsPending(unittest.TestCase):
         svc.disable_fallback = True
         svc._stop_generation = 0
         svc._pending_requests = set()
+        svc._holder_arrived = None
         svc.dialog_transform = MagicMock()
         svc.dialog_transform.blacklisted_skills = []
         self.svc = svc
@@ -212,6 +213,59 @@ class TestStopDropsPending(unittest.TestCase):
             settle()
 
             self.assertTrue(sound_queue.empty())
+
+    def test_only_the_request_in_synthesis_at_the_stop_is_marked(self):
+        self.tts.gate("B")
+        self.speak("B")
+        wait_until(lambda: self.tts.executed == ["B"])
+        self.assertFalse(self.svc._holder_is_stopped())
+
+        self.stop()
+        self.assertTrue(self.svc._holder_is_stopped())
+
+        self.tts.gate("C")
+        self.speak("C")
+        self.tts.gates["B"].set()
+        wait_until(lambda: self.tts.executed == ["B", "C"])
+        self.assertFalse(self.svc._holder_is_stopped())
+
+
+class TestPlaybackThreadDropsCancelledAudio(unittest.TestCase):
+    """The real PlaybackThread with a fake player."""
+
+    def setUp(self):
+        from ovos_audio.playback import PlaybackThread
+        self.bus = FakeBus()
+        self.seen = []
+        for topic in (SpecMessage.AUDIO_OUTPUT_STARTED, SpecMessage.AUDIO_OUTPUT_ENDED,
+                      SpecMessage.MIC_LISTEN):
+            self.bus.on(topic, lambda m: self.seen.append(m.msg_type))
+        self.played = []
+        patcher = patch("ovos_audio.playback.play_audio",
+                        side_effect=lambda data: self.played.append(data))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with patch("ovos_audio.playback.Configuration", return_value={}):
+            self.thread = PlaybackThread(Queue(), self.bus)
+        self.thread.start()
+        self.addCleanup(self.thread.shutdown)
+
+    def put(self, name):
+        self.thread.queue.put((name, None, True, "tts",
+                               Message(SpecMessage.SPEAK, {"utterance": name})))
+
+    def test_audio_of_a_cancelled_request_does_not_play_or_open_the_mic(self):
+        self.thread.drop_incoming = lambda: True
+        self.put("B.wav")
+        wait_until(self.thread.queue.empty)
+        settle()
+        self.assertEqual(self.played, [])
+        self.assertEqual(self.seen, [])
+
+        self.thread.drop_incoming = lambda: False
+        self.put("C.wav")
+        wait_until(lambda: SpecMessage.MIC_LISTEN in self.seen)
+        self.assertEqual(self.played, ["C.wav"])
 
 
 if __name__ == "__main__":

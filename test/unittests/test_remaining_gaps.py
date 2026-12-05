@@ -186,6 +186,7 @@ def _make_svc(**kwargs):
     svc.disable_fallback = kwargs.get("disable_fallback", False)
     svc._stop_generation = 0
     svc._pending_requests = set()
+    svc._holder_arrived = None
     svc.dialog_transform = MagicMock()
     svc.playback_thread = MagicMock()
     svc.status = MagicMock()
