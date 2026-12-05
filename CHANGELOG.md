@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.3.1a3](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.1a3) (2026-12-05)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.1a2...2.3.1a3)
+
+**Merged pull requests:**
+
+- chore: stop tracking uv.lock [\#262](https://github.com/OpenVoiceOS/ovos-audio/pull/262) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.3.1a2](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.1a2) (2026-12-03)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.1a1...2.3.1a2)
@@ -338,11 +346,6 @@
 ## [1.1.2a1](https://github.com/OpenVoiceOS/ovos-audio/tree/1.1.2a1) (2026-01-23)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/1.1.1...1.1.2a1)
-
-**Merged pull requests:**
-
-- chore\(deps\): update actions/setup-python action to v6 [\#142](https://github.com/OpenVoiceOS/ovos-audio/pull/142) ([renovate[bot]](https://github.com/apps/renovate))
-- chore\(deps\): update actions/checkout action to v6 [\#141](https://github.com/OpenVoiceOS/ovos-audio/pull/141) ([renovate[bot]](https://github.com/apps/renovate))
 
 ## [1.1.1](https://github.com/OpenVoiceOS/ovos-audio/tree/1.1.1) (2026-01-23)
 
