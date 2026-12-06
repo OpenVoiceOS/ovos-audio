@@ -1,17 +1,19 @@
 import random
 from queue import Empty
 from threading import Thread, Event
+from weakref import WeakValueDictionary
 from typing import Optional
 
 from ovos_audio.transformers import TTSTransformersService
 from ovos_bus_client.message import Message
 from ovos_bus_client.util import get_message_lang
+from ovos_spec_tools import SpecMessage
 from ovos_config import Configuration
 from ovos_plugin_manager.g2p import OVOSG2PFactory
 from ovos_plugin_manager.templates.g2p import OutOfVocabulary, Grapheme2PhonemePlugin
 from ovos_plugin_manager.templates.tts import TTS
 from ovos_utils.log import LOG
-from ovos_utils.sound import play_audio
+from ovos_utils.sound import play_audio, get_sound_duration
 from time import time
 
 
@@ -30,6 +32,9 @@ class PlaybackThread(Thread):
         self.p = None
         self.bus = bus or None
         self._now_playing = None
+        # requests that a stop cancelled, by identity: a Message compares by
+        # content, and the TTS plugin changes it for each audio entry
+        self._cancelled = WeakValueDictionary()
         self._started = Event()
         self.tts_transform = TTSTransformersService(self.bus)
         self.g2p = None
@@ -74,8 +79,8 @@ class PlaybackThread(Thread):
                     self.bus.emit(Message("ovos.common_play.cork"))
                 elif cfg.get("ocp_duck", False):
                     self.bus.emit(Message("ovos.common_play.duck"))
-            message = message or Message("speak")
-            self.bus.emit(message.forward("recognizer_loop:audio_output_start"))
+            message = message or Message(SpecMessage.SPEAK)
+            self.bus.emit(message.forward(SpecMessage.AUDIO_OUTPUT_STARTED))
         else:
             LOG.warning("Speech started before bus was attached.")
 
@@ -94,10 +99,10 @@ class PlaybackThread(Thread):
                 elif cfg.get("ocp_duck", False):
                     self.bus.emit(Message("ovos.common_play.unduck"))
             # Send end of speech signals to the system
-            message = message or Message("speak")
-            self.bus.emit(message.forward("recognizer_loop:audio_output_end"))
+            message = message or Message(SpecMessage.SPEAK)
+            self.bus.emit(message.forward(SpecMessage.AUDIO_OUTPUT_ENDED))
             if listen:
-                self.bus.emit(message.forward('mycroft.mic.listen'))
+                self.bus.emit(message.forward(SpecMessage.MIC_LISTEN))
         else:
             LOG.warning("Speech started before bus was attached.")
 
@@ -131,6 +136,11 @@ class PlaybackThread(Thread):
             # emit info for GUI to render text feedback real time if wanted
             # send full message.data and message.context
             if self.bus:
+                try:
+                    duration = get_sound_duration(data.replace('file://', ''))
+                    message.data["duration"] = duration
+                except Exception:
+                    LOG.warning("Error while getting utterance audio duration")
                 self.bus.emit(message.forward("recognizer_loop:utterance_start", message.data))
 
             self.p = play_audio(data)
@@ -183,6 +193,11 @@ class PlaybackThread(Thread):
             self._do_playback.wait()
             try:
                 data, visemes, listen, tts_id, message = self.queue.get(timeout=2)
+                if id(message) in self._cancelled:
+                    if self.queue.empty():
+                        # an earlier entry of this request may have started
+                        self.on_end(message=message)
+                    continue
                 self._now_playing = (data, visemes, listen, tts_id, message)
                 self._play()
             except Empty:
@@ -213,6 +228,11 @@ class PlaybackThread(Thread):
         if self._now_playing:
             self._play()
         self._do_playback.set()
+
+    def cancel(self, message: Message):
+        """Discard every entry that the request `message` queued, also an
+        entry that a TTS plugin queues after this call."""
+        self._cancelled[id(message)] = message
 
     def clear(self):
         """Clear all pending actions for the TTS playback thread."""
