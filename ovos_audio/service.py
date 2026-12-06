@@ -95,8 +95,8 @@ class PlaybackService(Thread):
         # bumped by every stop; a request that arrived under an older value is dropped
         self._stop_generation = 0
         self._pending_requests = set()
-        # message of the request that holds playback_lock
-        self._holder_message = None
+        # (message, stop generation on arrival) of the request that holds playback_lock
+        self._holder = None
         self.validate_source = validate_source
 
         if not bus:
@@ -415,11 +415,11 @@ class PlaybackService(Thread):
         self._pending_requests.add(token)
         try:
             with self.playback_lock:
-                self._holder_message = message
+                self._holder = (message, arrived)
                 try:
                     yield arrived
                 finally:
-                    self._holder_message = None
+                    self._holder = None
         finally:
             self._pending_requests.discard(token)
 
@@ -574,9 +574,10 @@ class PlaybackService(Thread):
         stopping = self.is_speaking or bool(self._pending_requests)
         # a request that is still waiting or in synthesis notices the new generation
         self._pending_requests.clear()
-        holder = self._holder_message
-        if holder is not None:
-            self.tts.playback.cancel(holder)
+        holder = self._holder
+        # a holder that arrived under this generation came after the stop
+        if holder is not None and holder[1] != self._stop_generation:
+            self.tts.playback.cancel(holder[0])
         if stopping:
             self.tts.playback.clear()  # Clear here to get instant stop
             self.bus.emit(message.forward("mycroft.stop.handled", {"by": "TTS"}))

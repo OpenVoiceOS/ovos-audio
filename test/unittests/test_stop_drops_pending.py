@@ -8,9 +8,11 @@ import os
 import tempfile
 import time
 import unittest
+import uuid
+import wave
 from queue import Queue
 from threading import Event, Lock, Semaphore, Thread
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 
@@ -81,7 +83,7 @@ def make_service(bus, tts):
     svc.disable_fallback = True
     svc._stop_generation = 0
     svc._pending_requests = set()
-    svc._holder_message = None
+    svc._holder = None
     svc.dialog_transform = MagicMock()
     svc.dialog_transform.blacklisted_skills = []
     return svc
@@ -277,6 +279,25 @@ class TestPlaybackThreadDropsCancelledAudio(unittest.TestCase):
         wait_until(lambda: SpecMessage.MIC_LISTEN in self.seen)
         self.assertEqual(self.played, ["C.wav"])
 
+    def test_cancel_holds_after_the_tts_plugin_changes_the_message(self):
+        message = Message(SpecMessage.SPEAK, {"utterance": "One. Two."})
+        self.thread.cancel(message)
+        # the TTS template of ovos-plugin-manager does this for each chunk
+        message.data["utterance"] = "Two."
+        self.thread.queue.put(("B.wav", None, True, "tts", message))
+
+        self.put("C.wav")
+        wait_until(lambda: SpecMessage.MIC_LISTEN in self.seen)
+        self.assertEqual(self.played, ["C.wav"])
+
+    def test_a_request_with_equal_content_is_not_cancelled(self):
+        cancelled = Message(SpecMessage.SPEAK, {"utterance": "same"})
+        self.thread.cancel(cancelled)
+
+        self.put("same")
+        wait_until(lambda: SpecMessage.MIC_LISTEN in self.seen)
+        self.assertEqual(self.played, ["same"])
+
 
 class HookedQueue(Queue):
     """The playback thread blocks right after it took its first entry, until
@@ -359,7 +380,7 @@ class TestCancelledEntryTakenAtTheEndOfItsRequest(unittest.TestCase):
         self.assertTrue(self.playback.queue.taken.wait(5))
         self.handler.join(5)
         self.assertFalse(self.handler.is_alive())
-        self.assertIsNone(self.svc._holder_message)
+        self.assertIsNone(self.svc._holder)
 
         self.playback.queue.release.set()
         self.assertTrue(self.playback.queue.next_get.wait(5))
@@ -408,6 +429,180 @@ class TestStopHandledSignal(unittest.TestCase):
         self.svc.handle_stop(Message(SpecMessage.AUDIO_STOP))
 
         self.assertEqual(self.seen, [])
+
+    def test_two_stops_for_one_pending_request_emit_it_once(self):
+        self.tts.gate("A")
+        self.handler = Thread(target=self.svc.handle_speak, daemon=True,
+                              args=(Message(SpecMessage.SPEAK, {"utterance": "A"}),))
+        self.handler.start()
+        wait_until(lambda: self.tts.executed == ["A"])
+        self.svc.handle_stop(Message(SpecMessage.AUDIO_STOP))
+        self.svc.handle_stop(Message(SpecMessage.AUDIO_STOP))
+
+        self.assertEqual(len(self.seen), 1)
+
+
+class TestStopDuringTheStartOfALaterRequest(unittest.TestCase):
+    def test_the_later_request_is_not_cancelled(self):
+        playback = FakePlayback()
+        tts = GatedTTS(playback)
+        svc = make_service(FakeBus(), tts)
+        tts.gate("late")
+        in_stop, go = Event(), Event()
+        self.addCleanup(tts.gates["late"].set)
+        self.addCleanup(go.set)
+
+        def is_speaking():
+            # handle_stop reads this after the new generation, before the holder
+            in_stop.set()
+            go.wait(5)
+            return False
+
+        with patch.object(PlaybackService, "is_speaking", new_callable=PropertyMock,
+                          side_effect=is_speaking):
+            stop = Thread(target=svc.handle_stop, daemon=True,
+                          args=(Message(SpecMessage.AUDIO_STOP),))
+            stop.start()
+            self.assertTrue(in_stop.wait(5))
+            handler = Thread(target=svc.handle_speak, daemon=True,
+                             args=(Message(SpecMessage.SPEAK, {"utterance": "late"}),))
+            handler.start()
+            wait_until(lambda: tts.executed == ["late"])
+            go.set()
+            stop.join(5)
+            tts.gates["late"].set()
+            handler.join(5)
+
+        self.assertEqual(playback.cancelled, [])
+        self.assertEqual(list(playback.queue.queue), ["late"])
+
+
+class BlockingProcess:
+    """A player process that plays until it is terminated."""
+
+    def __init__(self):
+        self.done = Event()
+
+    def communicate(self):
+        self.done.wait(5)
+
+    wait = communicate
+
+    def terminate(self):
+        self.done.set()
+
+
+class BlockingPlayerCase(unittest.TestCase):
+    """The real PlaybackThread with a player that blocks."""
+
+    def setUp(self):
+        from ovos_audio.playback import PlaybackThread
+        self.bus = FakeBus()
+        self.seen = []
+        for topic in (SpecMessage.AUDIO_OUTPUT_STARTED, SpecMessage.AUDIO_OUTPUT_ENDED,
+                      SpecMessage.MIC_LISTEN):
+            self.bus.on(topic, lambda m: self.seen.append(m.msg_type))
+        self.played = []
+        self.processes = []
+
+        def play(data):
+            process = BlockingProcess()
+            self.processes.append(process)
+            self.played.append(data)
+            return process
+
+        for target, kwargs in (("play_audio", {"side_effect": play}),
+                               ("Configuration", {"return_value": {}})):
+            patcher = patch(f"ovos_audio.playback.{target}", **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.playback = PlaybackThread(Queue(), self.bus)
+        self.addCleanup(self.stop_playback)
+
+    def stop_playback(self):
+        self.playback.shutdown()
+        for process in self.processes:
+            process.terminate()
+        self.playback.join(5)
+
+
+class TestDiscardedLastEntry(BlockingPlayerCase):
+    def test_it_ends_the_output_that_an_earlier_entry_started(self):
+        self.playback.start()
+        request = Message(SpecMessage.SPEAK, {"utterance": "One. Two."})
+        self.playback.queue.put(("one.wav", None, False, "tts", request))
+        wait_until(lambda: self.played == ["one.wav"])
+        self.playback.cancel(request)
+        self.playback.queue.put(("two.wav", None, True, "tts", request))
+        self.processes[0].terminate()
+
+        wait_until(lambda: SpecMessage.AUDIO_OUTPUT_ENDED in self.seen)
+        self.assertEqual(self.seen, [SpecMessage.AUDIO_OUTPUT_STARTED,
+                                     SpecMessage.AUDIO_OUTPUT_ENDED])
+        self.assertEqual(self.played, ["one.wav"])
+
+
+class TestStopBetweenTwoChunksOfTheTemplate(BlockingPlayerCase):
+    """The TTS template of ovos-plugin-manager and the real handlers. The stop
+    arrives while chunk 1 plays and chunk 2 is in synthesis."""
+
+    def setUp(self):
+        super().setUp()
+        from ovos_plugin_manager.templates.tts import TTS
+        second_in_synthesis = self.second_in_synthesis = Event()
+        second_synthesised = self.second_synthesised = Event()
+
+        class Engine(TTS):
+            plugin_id = "two-chunk-tts"
+
+            def get_tts(self, sentence, wav_file, **kwargs):
+                if "Second" in sentence:
+                    second_in_synthesis.set()
+                    second_synthesised.wait(5)
+                with wave.open(wav_file, "wb") as f:
+                    f.setnchannels(1)
+                    f.setsampwidth(2)
+                    f.setframerate(16000)
+                    f.writeframes(bytes(320))
+                return wav_file, None
+
+        for name in ("queue", "playback"):
+            self.addCleanup(setattr, TTS, name, TTS.__dict__.get(name))
+        TTS.queue = self.playback.queue
+        tts = Engine(config={"sentence_tokenize": True, "enable_cache": False},
+                     audio_ext="wav")
+        tts.init(self.bus, self.playback)
+        self.svc = make_service(self.bus, tts)
+        # a tag of letters, so that no run reads the audio of another run
+        tag = uuid.uuid4().hex.translate(str.maketrans("0123456789", "ghijklmnop"))
+        self.handler = Thread(target=self.svc.handle_speak, daemon=True, args=(
+            Message(SpecMessage.SPEAK, {"utterance": f"First sentence {tag}. Second sentence {tag}."}),))
+        self.addCleanup(self.handler.join, 5)
+        self.addCleanup(second_synthesised.set)
+
+    def test_chunk_two_does_not_play(self):
+        self.handler.start()
+        self.assertTrue(self.second_in_synthesis.wait(5))
+        wait_until(lambda: len(self.played) == 1)
+        self.svc.handle_stop(Message(SpecMessage.AUDIO_STOP))
+
+        # the handler clears the queue when synthesis ends: let the thread
+        # take chunk 2 first
+        clear = self.playback.clear
+
+        def clear_after_the_entry_is_taken():
+            wait_until(self.playback.queue.empty)
+            clear()
+
+        self.playback.clear = clear_after_the_entry_is_taken
+        self.second_synthesised.set()
+        self.handler.join(5)
+        self.assertFalse(self.handler.is_alive())
+
+        self.playback.queue.put(("marker.wav", None, False, "tts",
+                                 Message(SpecMessage.SPEAK, {"utterance": "marker"})))
+        wait_until(lambda: "marker.wav" in self.played, timeout=12)
+        self.assertEqual(self.played[1:], ["marker.wav"])
 
 
 class TestTargetedStopSequence(unittest.TestCase):

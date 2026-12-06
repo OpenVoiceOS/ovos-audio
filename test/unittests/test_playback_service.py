@@ -201,7 +201,7 @@ class TestPlaybackHandlersDontCrashOnBadSound(unittest.TestCase):
         svc.tts = None
         svc._stop_generation = 0
         svc._pending_requests = set()
-        svc._holder_message = None
+        svc._holder = None
         svc.validate_source = False
         return svc
 
