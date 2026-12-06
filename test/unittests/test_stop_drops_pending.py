@@ -460,10 +460,11 @@ class TestTargetedStopSequence(unittest.TestCase):
     def test_two_stops(self):
         self.confirmation_is_queued(2)
 
-    @pytest.mark.xfail(strict=True, reason="ovos-workshop: a stop signal after the dispatch drops the skill's confirmation (issue number pending)")
+    @pytest.mark.xfail(strict=True, reason="OpenVoiceOS/ovos-workshop#778: a speech stop sent after a skill "
+                                           "is stopped drops the skill's confirmation")
     def test_stop_signal_after_the_confirmation_keeps_it(self):
-        """ovos-workshop: a stop signal after the dispatch drops the skill's
-        confirmation (issue number pending)."""
+        """A killable skill sends `mycroft.audio.speech.stop` after its
+        confirmation, the second time 0.5 s later."""
         self.tts.gate("old")
         self.bus.emit(Message(SpecMessage.SPEAK, {"utterance": "old"}))
         wait_until(lambda: self.tts.executed == ["old"])
