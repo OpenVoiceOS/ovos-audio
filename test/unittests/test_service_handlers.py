@@ -56,7 +56,7 @@ def _make_svc(tts=None, bus=None, validate_source=False):
     svc.disable_fallback = False
     svc._stop_generation = 0
     svc._pending_requests = set()
-    svc._holder_arrived = None
+    svc._holder_message = None
     svc.dialog_transform = MagicMock()
     svc.dialog_transform.blacklisted_skills = []
     svc.dialog_transform.transform.side_effect = lambda dialog, context=None, sess=None: (dialog, context)

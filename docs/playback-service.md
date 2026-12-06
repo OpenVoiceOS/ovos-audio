@@ -116,13 +116,13 @@ The `utterance` can contain SSML, the same as on `speak`.
 
 Stops speech on `ovos.stop` and on `ovos.audio.stop` (legacy `mycroft.audio.speech.stop`). A stop applies to all sessions.
 
-Each stop increments a stop generation counter. A `speak` or `ovos.audio.queue` request that arrived under an older generation and has not played yet is dropped. This includes a request that waits for `playback_lock` and a request in synthesis. Speech that arrives after the stop plays normally. The bus runs each handler on its own pool thread, so a waiting request records its generation as soon as its handler starts.
+Each stop increments a stop generation counter. A `speak` or `ovos.audio.queue` request that arrived under an older generation and has not played yet is dropped. This includes a request that waits for `playback_lock` and a request in synthesis. Speech that arrives after the stop plays normally. The bus runs each handler on its own pool thread, so a request records its generation when its handler starts. A request whose handler starts after a later stop on the wire can read the newer generation and play.
 
 When audio plays, or when a request is waiting or in synthesis, the stop clears the `PlaybackThread` queue and emits `mycroft.stop.handled`. When nothing is pending, the stop does nothing and emits nothing.
 
 A dropped request queues no audio, so the `PlaybackThread` emits no end signal for it. When no audio plays and none waits in the queue, the service emits `ovos.audio.output.ended` for the dropped message, so that a sender that waits for the end of speech continues. It never emits `ovos.mic.listen` for a dropped request, also when the request had `expect_response`. When audio still plays or waits, the `PlaybackThread` emits the end signal when the queue is empty.
 
-While the request in synthesis is one that a stop cancelled, the `PlaybackThread` discards each audio entry that arrives in its queue. It does not play the entry, and it emits no start signal, no end signal and no `ovos.mic.listen` for it. An entry that started to play before the stop arrived is stopped by the queue clear, as for any speech that plays. The check runs one time, when the thread takes the entry. An entry that the thread takes at the moment the cancelled request ends can pass the check and play.
+A stop cancels the request that holds `playback_lock`: the `PlaybackThread` discards every audio entry that this request queues, also an entry that arrives after the stop. The entry carries the request message, so the decision does not depend on the service state when the thread takes the entry. The thread does not play a discarded entry, and it emits no start signal, no end signal and no `ovos.mic.listen` for it. An entry that started to play before the stop arrived is stopped by the queue clear, as for any speech that plays. This needs a TTS plugin that queues the message it receives.
 
 ---
 

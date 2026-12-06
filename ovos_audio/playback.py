@@ -1,6 +1,7 @@
 import random
 from queue import Empty
 from threading import Thread, Event
+from weakref import WeakSet
 from typing import Optional
 
 from ovos_audio.transformers import TTSTransformersService
@@ -31,9 +32,8 @@ class PlaybackThread(Thread):
         self.p = None
         self.bus = bus or None
         self._now_playing = None
-        # the service sets this: True while the audio that arrives belongs to
-        # a request that a stop cancelled
-        self.drop_incoming = lambda: False
+        # requests that a stop cancelled; an entry holds its request message
+        self._cancelled = WeakSet()
         self._started = Event()
         self.tts_transform = TTSTransformersService(self.bus)
         self.g2p = None
@@ -192,7 +192,7 @@ class PlaybackThread(Thread):
             self._do_playback.wait()
             try:
                 data, visemes, listen, tts_id, message = self.queue.get(timeout=2)
-                if self.drop_incoming():
+                if message in self._cancelled:
                     continue
                 self._now_playing = (data, visemes, listen, tts_id, message)
                 self._play()
@@ -224,6 +224,11 @@ class PlaybackThread(Thread):
         if self._now_playing:
             self._play()
         self._do_playback.set()
+
+    def cancel(self, message: Message):
+        """Discard every entry that the request `message` queued, also an
+        entry that a TTS plugin queues after this call."""
+        self._cancelled.add(message)
 
     def clear(self):
         """Clear all pending actions for the TTS playback thread."""

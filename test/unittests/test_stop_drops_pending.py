@@ -9,8 +9,10 @@ import tempfile
 import time
 import unittest
 from queue import Queue
-from threading import Event, Lock
+from threading import Event, Lock, Semaphore, Thread
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from ovos_bus_client.message import Message
 from ovos_spec_tools import SpecMessage
@@ -24,6 +26,10 @@ class FakePlayback:
     def __init__(self):
         self.queue = Queue()
         self._now_playing = None
+        self.cancelled = []
+
+    def cancel(self, message):
+        self.cancelled.append(message)
 
     def clear(self):
         while not self.queue.empty():
@@ -62,27 +68,32 @@ def wait_until(condition, timeout=2):
         time.sleep(0.01)
 
 
+def make_service(bus, tts):
+    svc = PlaybackService.__new__(PlaybackService)
+    svc.bus = bus
+    svc.config = {}
+    svc.lock = Lock()
+    svc.playback_lock = Lock()
+    svc.validate_source = False
+    svc.tts = tts
+    svc._tts_hash = svc._fallback_tts_hash = None
+    svc.fallback_tts = None
+    svc.disable_fallback = True
+    svc._stop_generation = 0
+    svc._pending_requests = set()
+    svc._holder_message = None
+    svc.dialog_transform = MagicMock()
+    svc.dialog_transform.blacklisted_skills = []
+    return svc
+
+
 class TestStopDropsPending(unittest.TestCase):
     def setUp(self):
         self.bus = FakeBus(emitter=ExecutorEventEmitter())
         self.playback = FakePlayback()
         self.tts = GatedTTS(self.playback)
 
-        svc = PlaybackService.__new__(PlaybackService)
-        svc.bus = self.bus
-        svc.config = {}
-        svc.lock = Lock()
-        svc.playback_lock = Lock()
-        svc.validate_source = False
-        svc.tts = self.tts
-        svc._tts_hash = svc._fallback_tts_hash = None
-        svc.fallback_tts = None
-        svc.disable_fallback = True
-        svc._stop_generation = 0
-        svc._pending_requests = set()
-        svc._holder_arrived = None
-        svc.dialog_transform = MagicMock()
-        svc.dialog_transform.blacklisted_skills = []
+        svc = make_service(self.bus, self.tts)
         self.svc = svc
 
         self.bus.on(SpecMessage.SPEAK, svc.handle_speak)
@@ -214,20 +225,19 @@ class TestStopDropsPending(unittest.TestCase):
 
             self.assertTrue(sound_queue.empty())
 
-    def test_only_the_request_in_synthesis_at_the_stop_is_marked(self):
+    def test_only_the_request_in_synthesis_at_the_stop_is_cancelled(self):
         self.tts.gate("B")
         self.speak("B")
         wait_until(lambda: self.tts.executed == ["B"])
-        self.assertFalse(self.svc._holder_is_stopped())
 
         self.stop()
-        self.assertTrue(self.svc._holder_is_stopped())
+        self.assertEqual([m.data["utterance"] for m in self.playback.cancelled], ["B"])
 
         self.tts.gate("C")
         self.speak("C")
         self.tts.gates["B"].set()
         wait_until(lambda: self.tts.executed == ["B", "C"])
-        self.assertFalse(self.svc._holder_is_stopped())
+        self.assertEqual([m.data["utterance"] for m in self.playback.cancelled], ["B"])
 
 
 class TestPlaybackThreadDropsCancelledAudio(unittest.TestCase):
@@ -251,21 +261,222 @@ class TestPlaybackThreadDropsCancelledAudio(unittest.TestCase):
         self.addCleanup(self.thread.shutdown)
 
     def put(self, name):
-        self.thread.queue.put((name, None, True, "tts",
-                               Message(SpecMessage.SPEAK, {"utterance": name})))
+        message = Message(SpecMessage.SPEAK, {"utterance": name})
+        self.thread.queue.put((name, None, True, "tts", message))
+        return message
 
     def test_audio_of_a_cancelled_request_does_not_play_or_open_the_mic(self):
-        self.thread.drop_incoming = lambda: True
-        self.put("B.wav")
+        cancelled = self.put("B.wav")
+        self.thread.cancel(cancelled)
         wait_until(self.thread.queue.empty)
         settle()
         self.assertEqual(self.played, [])
         self.assertEqual(self.seen, [])
 
-        self.thread.drop_incoming = lambda: False
         self.put("C.wav")
         wait_until(lambda: SpecMessage.MIC_LISTEN in self.seen)
         self.assertEqual(self.played, ["C.wav"])
+
+
+class HookedQueue(Queue):
+    """The playback thread blocks right after it took its first entry, until
+    the test releases it."""
+
+    def __init__(self):
+        super().__init__()
+        self.taken = Event()
+        self.release = Event()
+        self.next_get = Event()
+
+    def get(self, block=True, timeout=None):
+        if self.taken.is_set():
+            self.next_get.set()
+            return super().get(block, timeout=0.05)
+        item = super().get(block, timeout)
+        self.taken.set()
+        self.release.wait(5)
+        return item
+
+
+class QueueingTTS:
+    """Queues one audio entry like the OPM TTS template, then waits until the
+    playback thread holds it."""
+    plugin_id = "queueing-tts"
+
+    def __init__(self, playback):
+        self.playback = playback
+        self.synthesising = Event()
+        self.synthesised = Event()
+
+    def execute(self, utterance, ident, listen=False, message=None):
+        self.synthesising.set()
+        self.synthesised.wait(5)
+        self.playback.queue.put((utterance, None, listen, "tts", message))
+        self.playback.queue.taken.wait(5)
+
+
+class TestCancelledEntryTakenAtTheEndOfItsRequest(unittest.TestCase):
+    """The playback thread takes the entry of a cancelled request when the
+    request ends. The service state no longer shows the cancelled request, so
+    the decision must come from the entry."""
+
+    def setUp(self):
+        from ovos_audio.playback import PlaybackThread
+        self.bus = FakeBus()
+        self.played = []
+        self.played_event = Event()
+
+        def play(data):
+            self.played.append(data)
+            self.played_event.set()
+
+        patcher = patch("ovos_audio.playback.play_audio", side_effect=play)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with patch("ovos_audio.playback.Configuration", return_value={}):
+            self.playback = PlaybackThread(HookedQueue(), self.bus)
+        self.tts = QueueingTTS(self.playback)
+        self.svc = make_service(self.bus, self.tts)
+        self.svc.tts.playback = self.playback
+        self.playback.start()
+        self.addCleanup(self.stop_threads)
+        self.handler = Thread(target=self.svc.handle_speak, daemon=True,
+                              args=(Message(SpecMessage.SPEAK, {"utterance": "B.wav"}),))
+
+    def stop_threads(self):
+        self.tts.synthesised.set()
+        self.playback.queue.release.set()
+        self.handler.join(5)
+        self.playback.shutdown()
+        self.playback.join(5)
+
+    def test_the_entry_is_dropped(self):
+        self.handler.start()
+        self.assertTrue(self.tts.synthesising.wait(5))
+        self.svc.handle_stop(Message(SpecMessage.AUDIO_STOP))
+
+        self.tts.synthesised.set()
+        self.assertTrue(self.playback.queue.taken.wait(5))
+        self.handler.join(5)
+        self.assertFalse(self.handler.is_alive())
+        self.assertIsNone(self.svc._holder_message)
+
+        self.playback.queue.release.set()
+        self.assertTrue(self.playback.queue.next_get.wait(5))
+        self.assertEqual(self.played, [])
+
+        self.playback.queue.put(("C.wav", None, False, "tts",
+                                 Message(SpecMessage.SPEAK, {"utterance": "C"})))
+        self.assertTrue(self.played_event.wait(5))
+        self.assertEqual(self.played, ["C.wav"])
+
+
+class TestStopHandledSignal(unittest.TestCase):
+    def setUp(self):
+        self.bus = FakeBus()
+        self.playback = FakePlayback()
+        self.tts = GatedTTS(self.playback)
+        self.svc = make_service(self.bus, self.tts)
+        self.seen = []
+        self.bus.on("mycroft.stop.handled", self.seen.append)
+        self.handler = None
+        self.addCleanup(self.finish)
+
+    def finish(self):
+        for gate in self.tts.gates.values():
+            gate.set()
+        if self.handler:
+            self.handler.join(5)
+
+    def test_handled_when_audio_played(self):
+        self.playback._now_playing = ("A",)
+        self.svc.handle_stop(Message(SpecMessage.AUDIO_STOP))
+
+        self.assertEqual([m.data for m in self.seen], [{"by": "TTS"}])
+
+    def test_handled_when_a_request_is_pending(self):
+        self.tts.gate("A")
+        self.handler = Thread(target=self.svc.handle_speak, daemon=True,
+                              args=(Message(SpecMessage.SPEAK, {"utterance": "A"}),))
+        self.handler.start()
+        wait_until(lambda: self.tts.executed == ["A"])
+        self.svc.handle_stop(Message(SpecMessage.AUDIO_STOP))
+
+        self.assertEqual([m.data for m in self.seen], [{"by": "TTS"}])
+
+    def test_not_emitted_when_nothing_played_or_pending(self):
+        self.svc.handle_stop(Message(SpecMessage.AUDIO_STOP))
+
+        self.assertEqual(self.seen, [])
+
+
+class TestTargetedStopSequence(unittest.TestCase):
+    """What ovos-core sends for a targeted stop (ovos-core#1083): the
+    forwarded utterance as `ovos.audio.stop` with the skill id, one more
+    mirrored stop when the bus client bridge is on, then the confirmation of
+    the skill, and no stop after it."""
+
+    def setUp(self):
+        self.bus = FakeBus(emitter=ExecutorEventEmitter())
+        self.playback = FakePlayback()
+        self.tts = GatedTTS(self.playback)
+        self.svc = make_service(self.bus, self.tts)
+        self.stops_done = Semaphore(0)
+
+        def stop_handler(message):
+            self.svc.handle_stop(message)
+            self.stops_done.release()
+
+        self.bus.on(SpecMessage.AUDIO_STOP, stop_handler)
+        self.bus.on(SpecMessage.SPEAK, self.svc.handle_speak)
+
+    def tearDown(self):
+        self.bus.ee.shutdown()
+
+    def targeted_stop(self, copies):
+        utterance = Message("recognizer_loop:utterance", {"utterances": ["stop"]},
+                            {"session": {"session_id": "default"},
+                             "utterance_id": "utt-1"})
+        stop = utterance.forward(SpecMessage.AUDIO_STOP, {"skill_id": "timer.skill"})
+        for _ in range(copies):
+            self.bus.emit(stop.forward(SpecMessage.AUDIO_STOP, stop.data))
+        for _ in range(copies):
+            self.assertTrue(self.stops_done.acquire(timeout=5))
+
+    def confirmation_is_queued(self, copies):
+        self.tts.gate("old")
+        self.bus.emit(Message(SpecMessage.SPEAK, {"utterance": "old"}))
+        wait_until(lambda: self.tts.executed == ["old"])
+
+        self.targeted_stop(copies)
+        self.bus.emit(Message(SpecMessage.SPEAK, {"utterance": "timer stopped"}))
+        self.tts.gates["old"].set()
+        wait_until(lambda: self.tts.executed == ["old", "timer stopped"])
+        wait_until(lambda: list(self.playback.queue.queue) == ["timer stopped"])
+
+    def test_one_stop(self):
+        self.confirmation_is_queued(1)
+
+    def test_two_stops(self):
+        self.confirmation_is_queued(2)
+
+    @pytest.mark.xfail(strict=True, reason="ovos-workshop: a stop signal after the dispatch drops the skill's confirmation (issue number pending)")
+    def test_stop_signal_after_the_confirmation_keeps_it(self):
+        """ovos-workshop: a stop signal after the dispatch drops the skill's
+        confirmation (issue number pending)."""
+        self.tts.gate("old")
+        self.bus.emit(Message(SpecMessage.SPEAK, {"utterance": "old"}))
+        wait_until(lambda: self.tts.executed == ["old"])
+        self.targeted_stop(1)
+        self.tts.gate("timer stopped")
+        self.bus.emit(Message(SpecMessage.SPEAK, {"utterance": "timer stopped"}))
+        self.tts.gates["old"].set()
+        wait_until(lambda: self.tts.executed == ["old", "timer stopped"])
+        self.targeted_stop(1)
+        self.tts.gates["timer stopped"].set()
+        wait_until(lambda: not self.svc._pending_requests and self.svc.playback_lock.acquire(False))
+        self.svc.playback_lock.release()
+        self.assertEqual(list(self.playback.queue.queue), ["timer stopped"])
 
 
 if __name__ == "__main__":
