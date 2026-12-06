@@ -1,3 +1,5 @@
 # Each line is a cap that the extras check accepts, with its reason.
 # ovos-audio and its plugins cap ovos-plugin-manager below 4.
 ovos-plugin-manager>=3.1.0a1,<4.0.0
+# ovos-workshop and ovos-date-parser cap ovos-number-parser below 1.
+ovos-number-parser<1.0.0
