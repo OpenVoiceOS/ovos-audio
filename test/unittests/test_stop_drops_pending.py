@@ -14,8 +14,6 @@ from queue import Queue
 from threading import Event, Lock, Semaphore, Thread
 from unittest.mock import MagicMock, PropertyMock, patch
 
-import pytest
-
 from ovos_bus_client.message import Message
 from ovos_spec_tools import SpecMessage
 from ovos_utils.fakebus import FakeBus
@@ -655,11 +653,9 @@ class TestTargetedStopSequence(unittest.TestCase):
     def test_two_stops(self):
         self.confirmation_is_queued(2)
 
-    @pytest.mark.xfail(strict=True, reason="OpenVoiceOS/ovos-workshop#778: a speech stop sent after a skill "
-                                           "is stopped drops the skill's confirmation")
-    def test_stop_signal_after_the_confirmation_keeps_it(self):
-        """A killable skill sends `mycroft.audio.speech.stop` after its
-        confirmation, the second time 0.5 s later."""
+    def test_a_stop_after_the_confirmation_drops_it(self):
+        """The sender must send no stop after the confirmation: ovos-core
+        from 3.7.14a1 and ovos-workshop from 9.10.11a1 send none."""
         self.tts.gate("old")
         self.bus.emit(Message(SpecMessage.SPEAK, {"utterance": "old"}))
         wait_until(lambda: self.tts.executed == ["old"])
@@ -672,7 +668,7 @@ class TestTargetedStopSequence(unittest.TestCase):
         self.tts.gates["timer stopped"].set()
         wait_until(lambda: not self.svc._pending_requests and self.svc.playback_lock.acquire(False))
         self.svc.playback_lock.release()
-        self.assertEqual(list(self.playback.queue.queue), ["timer stopped"])
+        self.assertEqual(list(self.playback.queue.queue), [])
 
 
 if __name__ == "__main__":
