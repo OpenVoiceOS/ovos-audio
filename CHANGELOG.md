@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.3.2a2](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.2a2) (2026-12-06)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.2a1...2.3.2a2)
+
+**Merged pull requests:**
+
+- test: a stop after the confirmation drops it, by design [\#268](https://github.com/OpenVoiceOS/ovos-audio/pull/268) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.3.2a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.2a1) (2026-12-06)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.1a3...2.3.2a1)
@@ -311,10 +319,6 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/1.2.3a1...1.3.0a1)
 
-**Merged pull requests:**
-
-- feat: consume both bus namespaces for speak and stop \(PIPELINE-1 §9.6, STOP-1 §5.3\) [\#158](https://github.com/OpenVoiceOS/ovos-audio/pull/158) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [1.2.3a1](https://github.com/OpenVoiceOS/ovos-audio/tree/1.2.3a1) (2026-06-20)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/1.2.2a1...1.2.3a1)
@@ -326,10 +330,6 @@
 ## [1.2.2a1](https://github.com/OpenVoiceOS/ovos-audio/tree/1.2.2a1) (2026-06-06)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/1.2.1a1...1.2.2a1)
-
-**Merged pull requests:**
-
-- fix\(deps\): allow ovos-bus-client 2.x \(widen cap to \<3.0.0\) [\#159](https://github.com/OpenVoiceOS/ovos-audio/pull/159) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [1.2.1a1](https://github.com/OpenVoiceOS/ovos-audio/tree/1.2.1a1) (2026-03-16)
 
