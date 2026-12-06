@@ -654,8 +654,8 @@ class TestTargetedStopSequence(unittest.TestCase):
         self.confirmation_is_queued(2)
 
     def test_a_stop_after_the_confirmation_drops_it(self):
-        """The sender must send no stop after the confirmation: ovos-core
-        from 3.7.14a1 and ovos-workshop from 9.10.11a1 send none."""
+        """The sender must send no stop after the confirmation
+        (docs/playback-service.md, `handle_stop`)."""
         self.tts.gate("old")
         self.bus.emit(Message(SpecMessage.SPEAK, {"utterance": "old"}))
         wait_until(lambda: self.tts.executed == ["old"])
