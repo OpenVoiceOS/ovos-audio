@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import warnings
+from contextlib import contextmanager
 from hashlib import md5
 from os.path import exists
 from queue import Queue
@@ -10,7 +11,6 @@ from threading import Thread, Lock
 from typing import Optional
 
 import binascii
-import time
 from ovos_bus_client import Message, MessageBusClient
 from ovos_bus_client.session import SessionManager
 from ovos_config.config import Configuration
@@ -104,7 +104,11 @@ class PlaybackService(Thread):
         self.disable_fallback = disable_fallback
         self.fallback_tts: Optional[TTS] = None
         self._fallback_tts_hash = None
-        self._last_stop_signal = 0
+        # bumped by every stop; a request that arrived under an older value is dropped
+        self._stop_generation = 0
+        self._pending_requests = set()
+        # (message, stop generation on arrival) of the request that holds playback_lock
+        self._holder = None
         self.validate_source = validate_source
 
         if not bus:
@@ -276,7 +280,12 @@ class PlaybackService(Thread):
     @require_default_session()
     def handle_speak(self, message):
         # no new queue entries until this synthesis finishes
-        with self.playback_lock:
+        with self._pending_request(message) as arrived:
+            if arrived != self._stop_generation:
+                LOG.info("speech dropped, a stop arrived after it")
+                self._end_dropped(message)
+                return
+
             message.context = message.context or {}
 
             if 'ident' in message.context:
@@ -300,13 +309,48 @@ class PlaybackService(Thread):
                     utterance = utt2
 
             listen = message.data.get('expect_response', False)
+            if arrived != self._stop_generation:
+                LOG.info("speech dropped, a stop arrived after it")
+                self._end_dropped(message)
+                return
+
             self.execute_tts(utterance, sess.session_id, listen, message)
+
+            if arrived != self._stop_generation:
+                LOG.info("speech dropped, a stop arrived during synthesis")
+                self.tts.playback.clear()
+                self._end_dropped(message)
+                return
 
             stopwatch.stop()
             plugin_id = self.tts.plugin_id if self.tts else ""
             report_timing(sess.session_id, stopwatch,
                           {'utterance': utterance,
                            'tts': plugin_id})
+
+    @contextmanager
+    def _pending_request(self, message: Message):
+        """Mark a speech or sound request as waiting, then hold playback_lock
+        for it. Yields the stop generation that was current on arrival."""
+        token = object()
+        arrived = self._stop_generation
+        self._pending_requests.add(token)
+        try:
+            with self.playback_lock:
+                self._holder = (message, arrived)
+                try:
+                    yield arrived
+                finally:
+                    self._holder = None
+        finally:
+            self._pending_requests.discard(token)
+
+    def _end_dropped(self, message: Message):
+        """Tell the sender of a dropped request that no audio will play for it.
+        When audio still plays or waits, the playback thread sends the end
+        signal once the queue drains."""
+        if not self.is_speaking and self.tts.playback.queue.empty():
+            self.bus.emit(message.forward(SpecMessage.AUDIO_OUTPUT_ENDED))
 
     def _maybe_reload_tts(self):
         """(Re)load the TTS, and preload the fallback TTS, when their config changed."""
@@ -407,8 +451,15 @@ class PlaybackService(Thread):
                                     {"speaking": speaking}))
 
     def handle_stop(self, message: Message):
-        if self.is_speaking:
-            self._last_stop_signal = time.time()
+        self._stop_generation += 1
+        stopping = self.is_speaking or bool(self._pending_requests)
+        # a request that is still waiting or in synthesis notices the new generation
+        self._pending_requests.clear()
+        holder = self._holder
+        # a holder from an older generation was pending when the stop arrived
+        if holder is not None and holder[1] != self._stop_generation:
+            self.tts.playback.cancel(holder[0])
+        if stopping:
             self.tts.playback.clear()
             self.bus.emit(message.forward("mycroft.stop.handled", {"by": "TTS"}))
 
@@ -442,7 +493,11 @@ class PlaybackService(Thread):
     @require_default_session()
     def handle_queue_audio(self, message):
         """Queue a sound after the pending speech, so it never plays over TTS."""
-        with self.playback_lock:
+        with self._pending_request(message) as arrived:
+            if arrived != self._stop_generation:
+                LOG.info("sound dropped, a stop arrived after it")
+                self._end_dropped(message)
+                return
             viseme = message.data.get("viseme")
             audio_file = message.data.get("uri") or \
                          message.data.get("filename")  # backwards compat

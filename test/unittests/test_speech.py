@@ -83,15 +83,14 @@ class TestSpeech(unittest.TestCase):
         speech.tts.playback.return_value = True  # not None
         speech.tts.playback._now_playing = None
 
-        speech._last_stop_signal = 0
         self.assertFalse(speech.is_speaking)
         speech.handle_stop(Message('mycroft.stop'))
-        self.assertEqual(speech._last_stop_signal, 0)
+        speech.tts.playback.clear.assert_not_called()
 
         speech.tts.playback._now_playing = True  # not None
         self.assertTrue(speech.is_speaking)
         speech.handle_stop(Message('mycroft.stop'))
-        self.assertNotEqual(speech._last_stop_signal, 0)
+        speech.tts.playback.clear.assert_called_once()
         speech.shutdown()
 
     def test_fallback_tts_creation(self, tts_factory_mock, config_mock):

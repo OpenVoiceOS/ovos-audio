@@ -1,5 +1,42 @@
 # Changelog
 
+## [2.3.2a2](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.2a2) (2026-12-06)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.2a1...2.3.2a2)
+
+**Merged pull requests:**
+
+- test: a stop after the confirmation drops it, by design [\#268](https://github.com/OpenVoiceOS/ovos-audio/pull/268) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.3.2a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.2a1) (2026-12-06)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.1a3...2.3.2a1)
+
+**Closed issues:**
+
+- Speech queued before a stop can still play after it [\#214](https://github.com/OpenVoiceOS/ovos-audio/issues/214)
+- TestLegacy: SimpleOldAudioService has no attribute 'meta' under ovos-plugin-manager 2.12.1a1 [\#200](https://github.com/OpenVoiceOS/ovos-audio/issues/200)
+
+**Merged pull requests:**
+
+- fix: a stop drops speech that arrived before it [\#264](https://github.com/OpenVoiceOS/ovos-audio/pull/264) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.3.1a3](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.1a3) (2026-12-05)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.1a2...2.3.1a3)
+
+**Merged pull requests:**
+
+- chore: stop tracking uv.lock [\#262](https://github.com/OpenVoiceOS/ovos-audio/pull/262) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.3.1a2](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.1a2) (2026-12-03)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.1a1...2.3.1a2)
+
+**Merged pull requests:**
+
+- ci: install the extras with ovos-plugin-manager 3 [\#257](https://github.com/OpenVoiceOS/ovos-audio/pull/257) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.3.1a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.1a1) (2026-11-27)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.0a1...2.3.1a1)
@@ -113,10 +150,6 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.2.7a3...2.2.8a1)
 
-**Merged pull requests:**
-
-- Update dependency phoonnx to v1 [\#149](https://github.com/OpenVoiceOS/ovos-audio/pull/149) ([renovate[bot]](https://github.com/apps/renovate))
-
 ## [2.2.7a3](https://github.com/OpenVoiceOS/ovos-audio/tree/2.2.7a3) (2026-09-11)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.2.7a2...2.2.7a3)
@@ -140,7 +173,6 @@
 **Merged pull requests:**
 
 - fix: point the extras at the renamed media plugin package [\#205](https://github.com/OpenVoiceOS/ovos-audio/pull/205) ([JarbasAl](https://github.com/JarbasAl))
-- Add duration to utterance\_start message [\#146](https://github.com/OpenVoiceOS/ovos-audio/pull/146) ([femelo](https://github.com/femelo))
 
 ## [2.2.6a2](https://github.com/OpenVoiceOS/ovos-audio/tree/2.2.6a2) (2026-09-10)
 
@@ -287,10 +319,6 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/1.2.3a1...1.3.0a1)
 
-**Merged pull requests:**
-
-- feat: consume both bus namespaces for speak and stop \(PIPELINE-1 §9.6, STOP-1 §5.3\) [\#158](https://github.com/OpenVoiceOS/ovos-audio/pull/158) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [1.2.3a1](https://github.com/OpenVoiceOS/ovos-audio/tree/1.2.3a1) (2026-06-20)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/1.2.2a1...1.2.3a1)
@@ -303,17 +331,9 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/1.2.1a1...1.2.2a1)
 
-**Merged pull requests:**
-
-- fix\(deps\): allow ovos-bus-client 2.x \(widen cap to \<3.0.0\) [\#159](https://github.com/OpenVoiceOS/ovos-audio/pull/159) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [1.2.1a1](https://github.com/OpenVoiceOS/ovos-audio/tree/1.2.1a1) (2026-03-16)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/1.2.0...1.2.1a1)
-
-**Merged pull requests:**
-
-- Update phoonnx requirement from \<1.0.0,\>=0.5.4 to \>=0.5.4,\<2.0.0 in /requirements [\#151](https://github.com/OpenVoiceOS/ovos-audio/pull/151) ([dependabot[bot]](https://github.com/apps/dependabot))
 
 ## [1.2.0](https://github.com/OpenVoiceOS/ovos-audio/tree/1.2.0) (2026-03-11)
 
@@ -323,18 +343,9 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/1.1.2a1...1.2.0a1)
 
-**Merged pull requests:**
-
-- feat: migrate to pyproject.toml and extend test coverage to 98% [\#147](https://github.com/OpenVoiceOS/ovos-audio/pull/147) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [1.1.2a1](https://github.com/OpenVoiceOS/ovos-audio/tree/1.1.2a1) (2026-01-23)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/1.1.1...1.1.2a1)
-
-**Merged pull requests:**
-
-- chore\(deps\): update actions/setup-python action to v6 [\#142](https://github.com/OpenVoiceOS/ovos-audio/pull/142) ([renovate[bot]](https://github.com/apps/renovate))
-- chore\(deps\): update actions/checkout action to v6 [\#141](https://github.com/OpenVoiceOS/ovos-audio/pull/141) ([renovate[bot]](https://github.com/apps/renovate))
 
 ## [1.1.1](https://github.com/OpenVoiceOS/ovos-audio/tree/1.1.1) (2026-01-23)
 
@@ -348,17 +359,9 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/1.1.1a1...1.1.1a2)
 
-**Merged pull requests:**
-
-- chore\(deps\): update dependency python to 3.14 [\#137](https://github.com/OpenVoiceOS/ovos-audio/pull/137) ([renovate[bot]](https://github.com/apps/renovate))
-
 ## [1.1.1a1](https://github.com/OpenVoiceOS/ovos-audio/tree/1.1.1a1) (2025-12-18)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/1.1.0...1.1.1a1)
-
-**Merged pull requests:**
-
-- chore: Configure Renovate [\#136](https://github.com/OpenVoiceOS/ovos-audio/pull/136) ([renovate[bot]](https://github.com/apps/renovate))
 
 ## [1.1.0](https://github.com/OpenVoiceOS/ovos-audio/tree/1.1.0) (2025-11-05)
 
