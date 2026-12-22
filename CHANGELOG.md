@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.3.2a3](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.2a3) (2026-12-22)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.2a2...2.3.2a3)
+
+**Merged pull requests:**
+
+- fix: raise ovos-dialog-normalizer-plugin extras floor to \>=0.1.0a1 [\#271](https://github.com/OpenVoiceOS/ovos-audio/pull/271) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+- test: cover SSML filtering on speak path [\#270](https://github.com/OpenVoiceOS/ovos-audio/pull/270) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.3.2a2](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.2a2) (2026-12-06)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.2a1...2.3.2a2)
@@ -322,10 +331,6 @@
 ## [1.2.3a1](https://github.com/OpenVoiceOS/ovos-audio/tree/1.2.3a1) (2026-06-20)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/1.2.2a1...1.2.3a1)
-
-**Merged pull requests:**
-
-- fix: allow ovos-bus-client 2.x [\#161](https://github.com/OpenVoiceOS/ovos-audio/pull/161) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [1.2.2a1](https://github.com/OpenVoiceOS/ovos-audio/tree/1.2.2a1) (2026-06-06)
 
