@@ -213,13 +213,19 @@ class AudioService:
             LOG.debug('New track coming up!')
             self.bus.emit(m.forward('mycroft.audio.playing_track',
                                     data={'track': track}))
-            self.current.ocp_start()
+            # A stop in another thread can set self.current to None at any
+            # moment, so read it one time.
+            current = self.current
+            if current:
+                current.ocp_start()
         else:
             # If no track is about to start last track of the queue has been
             # played.
             LOG.debug(f'End of track! {self.current} finished playback')
             self.bus.emit(m.forward('mycroft.audio.queue_end'))
-            self.current.ocp_stop()
+            current = self.current
+            if current:
+                current.ocp_stop()
 
     @require_default_session()
     def _pause(self, message=None):

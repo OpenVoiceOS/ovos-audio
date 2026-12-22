@@ -16,7 +16,6 @@ def _service():
     return service
 
 
-@pytest.mark.xfail(strict=True, raises=AttributeError, reason="ovos-audio#277")
 @pytest.mark.parametrize("track, topic", [
     (None, "mycroft.audio.queue_end"),
     ("song.mp3", "mycroft.audio.playing_track"),
@@ -35,7 +34,6 @@ def test_callback_after_a_stop(track, topic):
     assert player.method_calls == []
 
 
-@pytest.mark.xfail(strict=True, raises=AttributeError, reason="ovos-audio#277")
 @pytest.mark.parametrize("track", [None, "song.mp3"])
 def test_stop_at_any_moment_of_the_callback(track):
     """The stop sets `current` to None between two reads of the callback."""
