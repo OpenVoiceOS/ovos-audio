@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "ovos-core audio daemon client"
 readme = "README.md"
 license = "Apache-2.0"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 dependencies = [
     "ovos-utils>=0.8.5,<1.0.0",
@@ -37,11 +37,9 @@ test = [
     "cov-core>=1.15.0",
 ]
 extras = [
-    # 0.1.0a1 reads written forms through text2spoken and drops the
-    # ovos-plugin-manager<3 cap, so the extras resolve on opm 3.
-    # text2spoken needs Python 3.11. Without the marker, an installer on
-    # Python 3.10 falls back to an older ovos-audio.
-    "ovos-dialog-normalizer-plugin>=0.1.0a1, <1.0.0; python_version >= '3.11'",
+    # 0.1.0a1 reads written forms through text2spoken (Python >=3.11) and
+    # drops the ovos-plugin-manager<3 cap, so the extras resolve on opm 3.
+    "ovos-dialog-normalizer-plugin>=0.1.0a1, <1.0.0",
     "ovos-tts-plugin-server>=0.0.6a1, <1.0.0",
     "phoonnx>=1.3.3, <2.0.0",
     # media plugins supersede the deprecated ovos-audio-plugin-* backends and
