@@ -1,8 +1,8 @@
 # Changelog
 
-## [2.3.2a3](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.2a3) (2026-12-22)
+## [2.3.3a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.3a1) (2026-12-22)
 
-[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.2a2...2.3.2a3)
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.2a2...2.3.3a1)
 
 **Merged pull requests:**
 
