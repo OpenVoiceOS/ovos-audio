@@ -1,8 +1,21 @@
 # Changelog
 
+## [2.3.4a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.4a1) (2026-12-22)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.3a1...2.3.4a1)
+
+**Merged pull requests:**
+
+- fix: require Python 3.11 and stop installing on Python 3.10 [\#278](https://github.com/OpenVoiceOS/ovos-audio/pull/278) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+- ci: publish the alpha when a fork pull request is merged [\#276](https://github.com/OpenVoiceOS/ovos-audio/pull/276) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.3.3a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.3a1) (2026-12-22)
 
-[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.2a2...2.3.3a1)
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.2a3...2.3.3a1)
+
+## [2.3.2a3](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.2a3) (2026-12-22)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.2a2...2.3.2a3)
 
 **Merged pull requests:**
 
@@ -319,10 +332,6 @@
 ## [2.0.0a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.0.0a1) (2026-06-25)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/1.3.0a1...2.0.0a1)
-
-**Breaking changes:**
-
-- feat!: migrate audio output to OVOS spec bus namespace [\#165](https://github.com/OpenVoiceOS/ovos-audio/pull/165) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [1.3.0a1](https://github.com/OpenVoiceOS/ovos-audio/tree/1.3.0a1) (2026-06-24)
 
