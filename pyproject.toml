@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "ovos-core audio daemon client"
 readme = "README.md"
 license = "Apache-2.0"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 dependencies = [
     "ovos-utils>=0.8.5,<1.0.0",

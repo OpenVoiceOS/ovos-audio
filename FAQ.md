@@ -52,4 +52,4 @@ uv run pytest test/ --cov=ovos_audio
 4. Ensure CI passes before requesting review.
 
 ## What Python versions are supported?
-See `QUICK_FACTS.md` — currently `>=3.9`.
+See `QUICK_FACTS.md` — `>=3.11`.
