@@ -35,6 +35,8 @@ class PlaybackThread(Thread):
         self._cancelled = WeakValueDictionary()
         # request of the last end signal
         self._last_ended: Optional[Message] = None
+        # (listen, message) of the last entry that played
+        self._last_played = (False, None)
         self._started = Event()
         self.tts_transform = TTSTransformersService(self.bus)
         self.g2p = None
@@ -113,6 +115,7 @@ class PlaybackThread(Thread):
     def _play(self):
         try:
             data, visemes, listen, tts_id, message = self._now_playing
+            self._last_played = (listen, message)
 
             self.on_start(message)
 
@@ -203,10 +206,12 @@ class PlaybackThread(Thread):
         if not self.queue.empty():
             return  # as after any entry, the last one in the queue ends the output
         if self._processing_queue:
-            self.on_end(listen, message)
-            return
+            # OVOS-AUDIO-1 §5.2: the output ends with the last completed item
+            played_listen, played = self._last_played
+            self.on_end(played_listen, played)
+            listen = listen and not played_listen
         # the audio of an earlier chunk can be over, and its end signal sent
-        if message is not self._last_ended:
+        elif message is not self._last_ended:
             self.bus.emit(message.forward(SpecMessage.AUDIO_OUTPUT_ENDED))
         if listen:
             self.bus.emit(message.forward(SpecMessage.MIC_LISTEN))

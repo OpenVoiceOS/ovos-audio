@@ -74,7 +74,7 @@ The fallback TTS is:
 - Lazy-loaded on first failure otherwise
 - Skipped if `disable_fallback=True` or if `fallback_module` equals `module`
 
-When no engine can speak, the turn still ends. After the audio that is already in the queue, the `PlaybackThread` emits `ovos.audio.output.ended` for the request, then `ovos.mic.listen` when the request had `expect_response`. It emits no `ovos.audio.output.started` when no audio of the request played. If a part of the utterance played and its end signal is already sent, the thread does not send it again. An engine that streams its audio (`enable_streaming`) sends its own end signals.
+When no engine can speak, the turn still ends. After the audio that is already in the queue, the `PlaybackThread` emits `ovos.audio.output.ended`, then `ovos.mic.listen` when the request had `expect_response`. When audio of an earlier request plays first, `ovos.audio.output.ended` carries the session of that audio, and a question in that audio still opens the microphone. It emits no `ovos.audio.output.started` when no audio of the request played. If a part of the utterance played and its end signal is already sent, the thread does not send it again. For an engine that streams its audio (`enable_streaming`), the callbacks of the engine send the start and end signals, and the `PlaybackThread` sends none. When such an engine fails before its player starts, no end signal goes out.
 
 ---
 
