@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.3.4a2](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.4a2) (2026-12-23)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.4a1...2.3.4a2)
+
+**Merged pull requests:**
+
+- refactor: legibility pass on service, audio and playback [\#258](https://github.com/OpenVoiceOS/ovos-audio/pull/258) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.3.4a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.4a1) (2026-12-22)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.3a1...2.3.4a1)
@@ -324,10 +332,6 @@
 ## [2.0.1a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.0.1a1) (2026-06-25)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.0.0a1...2.0.1a1)
-
-**Merged pull requests:**
-
-- fix: media-plugin backends replace deprecated audio-plugin-\*; single-source pyproject [\#167](https://github.com/OpenVoiceOS/ovos-audio/pull/167) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.0.0a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.0.0a1) (2026-06-25)
 
