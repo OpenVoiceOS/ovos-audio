@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.3.6a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.6a1) (2026-12-23)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.5a1...2.3.6a1)
+
+**Merged pull requests:**
+
+- fix: a translated dialog has the language of its new text in data.lang [\#282](https://github.com/OpenVoiceOS/ovos-audio/pull/282) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.3.5a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.5a1) (2026-12-23)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.4a2...2.3.5a1)
@@ -320,10 +328,6 @@
 ## [2.1.1a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.1.1a1) (2026-06-28)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.1.0a1...2.1.1a1)
-
-**Merged pull requests:**
-
-- fix: lift ovos-spec-tools upper bound \(spec-tools 1.x\) [\#173](https://github.com/OpenVoiceOS/ovos-audio/pull/173) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.1.0a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.1.0a1) (2026-06-27)
 
