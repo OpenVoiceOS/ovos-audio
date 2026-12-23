@@ -24,54 +24,16 @@ from ovos_plugin_manager.ocp import load_stream_extractors
 from ovos_plugin_manager.templates.audio import RemoteAudioBackend
 from ovos_spec_tools import SpecMessage
 from ovos_utils.log import LOG
+from ovos_utils.ocp import MediaState
 from ovos_utils.process_utils import MonotonicEvent
-
-try:
-    from ovos_utils.ocp import MediaState
-except ImportError:
-    LOG.warning("Please update to ovos-utils~=0.1.")
-    from enum import IntEnum
-
-
-    class MediaState(IntEnum):
-        # https://doc.qt.io/qt-5/qmediaplayer.html#MediaStatus-enum
-        # The status of the media cannot be determined.
-        UNKNOWN = 0
-        # There is no current media. PlayerState == STOPPED
-        NO_MEDIA = 1
-        # The current media is being loaded. The player may be in any state.
-        LOADING_MEDIA = 2
-        # The current media has been loaded. PlayerState== STOPPED
-        LOADED_MEDIA = 3
-        # Playback of the current media has stalled due to
-        # insufficient buffering or some other temporary interruption.
-        # PlayerState != STOPPED
-        STALLED_MEDIA = 4
-        # The player is buffering data but has enough data buffered
-        # for playback to continue for the immediate future.
-        # PlayerState != STOPPED
-        BUFFERING_MEDIA = 5
-        # The player has fully buffered the current media. PlayerState != STOPPED
-        BUFFERED_MEDIA = 6
-        # Playback has reached the end of the current media. PlayerState == STOPPED
-        END_OF_MEDIA = 7
-        # The current media cannot be played. PlayerState == STOPPED
-        INVALID_MEDIA = 8
 
 MINUTES = 60  # Seconds in a minute
 
 
 class AudioService:
-    """ Audio Service class.
-        Handles playback of audio and selecting proper backend for the uri
-        to be played.
-    """
+    """Legacy audio service: picks a backend plugin for each uri and plays it."""
 
     def __init__(self, bus, autoload=True, disable_ocp=False, validate_source=True):
-        """
-            Args:
-                bus: Mycroft messagebus
-        """
         self.bus = bus
         self.config = Configuration().get("Audio") or {}
         self.service_lock = Lock()
@@ -92,7 +54,6 @@ class AudioService:
     def find_ocp(self):
         if self.disable_ocp:
             LOG.info("classic OCP is disabled in config, OCP bus api not available!")
-            # NOTE: ovos-core should detect this and use the classic audio service api automatically
             return
 
         try:
@@ -100,20 +61,17 @@ class AudioService:
         except ImportError:
             LOG.debug("classic OCP not installed")
             return False
-        # config from legacy location in default mycroft.conf
         ocp_config = Configuration().get("Audio", {}).get("backends", {}).get("OCP", {})
         self.ocp = OCPAudioBackend(ocp_config, bus=self.bus)
         try:
             self.ocp.player.validate_source = self.validate_source
-        except Exception as e:
-            # handle older OCP plugin versions
+        except Exception:  # OCP plugins before validate_source
             LOG.warning("old OCP version detected! please update 'ovos_plugin_common_play'")
 
     def find_default(self):
         if not self.service:
             LOG.error("No audio player plugins found!")
             return False
-        # Find default backend
         default_name = self.config.get('default-backend', '')
         LOG.info('Finding default audio backend...')
         for s in self.service:
@@ -126,11 +84,6 @@ class AudioService:
             LOG.info(f'preferred audio player not configured, defaulting to {self.default}')
 
     def load_services(self):
-        """Method for loading services.
-
-        Sets up the global service, default and registers the event handlers
-        for the subsystem.
-        """
         found_plugins = find_audio_service_plugins()
         if 'ovos_common_play' in found_plugins:
             found_plugins.pop('ovos_common_play')
@@ -148,30 +101,21 @@ class AudioService:
             else:
                 local += s
 
-        # Sort services so local services are checked first
+        # local backends are checked first
         self.service = local + remote
 
-        # Register end of track callback
         for s in self.service:
             s.set_track_start_callback(self.track_start)
 
-        # load OCP
-        # NOTE: this will be replace by ovos-media in a future release
-        # and can be disabled in config
         self.find_ocp()
-
-        # load audio playback plugins (vlc, mpv, spotify ...)
         self.find_default()
 
-        # Setup event handlers
         self.bus.on('mycroft.audio.service.play', self._play)
         self.bus.on('mycroft.audio.service.queue', self._queue)
         self.bus.on('mycroft.audio.service.pause', self._pause)
         self.bus.on('mycroft.audio.service.resume', self._resume)
         self.bus.on('mycroft.audio.service.stop', self._stop)
-        # OVOS-STOP-1 §5.3: media playback is user-visible activity — cease on
-        # the universal stop broadcast (alongside the legacy stop topic).
-        self.bus.on('ovos.stop', self._stop)
+        self.bus.on('ovos.stop', self._stop)  # OVOS-STOP-1 §5.3
         self.bus.on('mycroft.audio.service.next', self._next)
         self.bus.on('mycroft.audio.service.prev', self._prev)
         self.bus.on('mycroft.audio.service.track_info', self._track_info)
@@ -189,90 +133,51 @@ class AudioService:
         self.bus.on('recognizer_loop:record_end', self._restore_volume_after_record)
         self.bus.on('ovos.utterance.handled', self._restore_volume_on_handled)
 
-        self._loaded.set()  # Report services loaded
+        self._loaded.set()
 
         return self.service
 
     def wait_for_load(self, timeout=3 * MINUTES):
-        """Wait for services to be loaded.
-
-        Args:
-            timeout (float): Seconds to wait (default 3 minutes)
-        Returns:
-            (bool) True if loading completed within timeout, else False.
-        """
+        """Return True if the services loaded within timeout seconds."""
         return self._loaded.wait(timeout)
 
     def track_start(self, track):
-        """Callback method called from the services to indicate start of
-        playback of a track or end of playlist.
-        """
+        """Backend callback: track is the next track, or empty at the end of the playlist."""
         m = dig_for_message() or Message("")
         if track:
-            # Inform about the track about to start.
             LOG.debug('New track coming up!')
             self.bus.emit(m.forward('mycroft.audio.playing_track',
                                     data={'track': track}))
             self.current.ocp_start()
         else:
-            # If no track is about to start last track of the queue has been
-            # played.
             LOG.debug(f'End of track! {self.current} finished playback')
             self.bus.emit(m.forward('mycroft.audio.queue_end'))
             self.current.ocp_stop()
 
     @require_default_session()
     def _pause(self, message=None):
-        """
-            Handler for mycroft.audio.service.pause. Pauses the current audio
-            service.
-
-            Args:
-                message: message bus message, not used but required
-        """
         if self.current:
             self.current.pause()
             self.current.ocp_pause()
 
     @require_default_session()
     def _resume(self, message=None):
-        """
-            Handler for mycroft.audio.service.resume.
-
-            Args:
-                message: message bus message, not used but required
-        """
         if self.current:
             self.current.resume()
             self.current.ocp_resume()
 
     @require_default_session()
     def _next(self, message=None):
-        """
-            Handler for mycroft.audio.service.next. Skips current track and
-            starts playing the next.
-
-            Args:
-                message: message bus message, not used but required
-        """
         if self.current:
             self.current.next()
 
     @require_default_session()
     def _prev(self, message=None):
-        """
-            Handler for mycroft.audio.service.prev. Starts playing the previous
-            track.
-
-            Args:
-                message: message bus message, not used but required
-        """
         if self.current:
             self.current.previous()
 
     @require_default_session()
     def _perform_stop(self, message=None):
-        """Stop audioservice if active."""
         if self.current:
             name = self.current.name
             if self.current.stop():
@@ -285,7 +190,6 @@ class AudioService:
                                   {"by": "audio:" + name})
                 self.bus.emit(msg)
 
-            # ensure we don't leave the volume ducked
             self.current.restore_volume()
             self.volume_is_low = False
 
@@ -293,12 +197,6 @@ class AudioService:
 
     @require_default_session()
     def _stop(self, message=None):
-        """
-            Handler for mycroft.stop. Stops any playing service.
-
-            Args:
-                message: message bus message, not used but required
-        """
         if time.monotonic() - self.play_start_time > 1:
             LOG.debug('stopping all playing services')
             with self.service_lock:
@@ -311,12 +209,6 @@ class AudioService:
 
     @require_default_session()
     def _lower_volume_on_speak(self, message=None):
-        """
-            Is triggered when mycroft starts to speak and reduces the volume.
-
-            Args:
-                message: message bus message, not used but required
-        """
         self.volume_is_speaking = True
         if self.current and not self.volume_is_low:
             LOG.debug('lowering volume')
@@ -325,7 +217,6 @@ class AudioService:
 
     @require_default_session()
     def _restore_volume_on_speak(self, message=None):
-        """Triggered when OVOS is done speaking and restores the volume."""
         self.volume_is_speaking = False
         if self.current and self.volume_is_low:
             LOG.debug('restoring volume')
@@ -334,24 +225,14 @@ class AudioService:
 
     @require_default_session()
     def _restore_volume_on_handled(self, message=None):
-        """Triggered when OVOS is done handling an utterance
-        (speech might still be happening)"""
+        # no more speech will come to restore the volume
         if self.current and self.volume_is_low and not self.volume_is_speaking:
-            # if speech is not happening, restore volume
-            # intent has been handled and
-            # no more speak messages are coming -> vol won't be restored otherwise
             LOG.debug('restoring volume')
             self.volume_is_low = False
             self.current.restore_volume()
 
     @require_default_session()
     def _lower_volume_on_record(self, message=None):
-        """
-            Is triggered when OVOS starts to record audio and reduces the volume.
-
-            Args:
-                message: message bus message, not used but required
-        """
         if self.current and not self.volume_is_low:
             LOG.debug('lowering volume')
             self.current.lower_volume()
@@ -359,14 +240,7 @@ class AudioService:
 
     @require_default_session()
     def _restore_volume_after_record(self, message=None):
-        """
-            Restores the volume when OVOS is done recording.
-            If no utterance detected, restore immediately.
-            If no response is made in reasonable time, then also restore.
-
-            Args:
-                message: message bus message, not used but required
-        """
+        """Restore the volume when recognition fails or no speech follows within 8 s."""
 
         def restore_volume(msg=message):
             if self.volume_is_low and self.current:
@@ -386,9 +260,9 @@ class AudioService:
             LOG.debug("No audio service to restore volume of")
 
     def _extract(self, tracks: Union[List[str], List[Tuple[str, str]]]) -> List[str]:
-        """convert uris into real streams that can be played, eg. handle youtube urls"""
+        """Resolve uris (for example YouTube pages) into playable streams."""
         xtracted = []
-        xtract = load_stream_extractors()  # @lru_cache, its a lazy loaded singleton
+        xtract = load_stream_extractors()  # cached singleton
         for t in tracks:
             if isinstance(t, str):
                 xtracted.append(xtract.extract_stream(t, video=False)["uri"])
@@ -398,16 +272,7 @@ class AudioService:
 
     def play(self, tracks: Union[List[str], List[Tuple[str, str]]],
              prefered_service: Optional[str], repeat: bool =False):
-        """
-            play starts playing the audio on the prefered service if it
-            supports the uri. If not the next best backend is found.
-
-            Args:
-                tracks: list of tracks to play.
-                repeat: should the playlist repeat
-                prefered_service: indecates the service the user prefer to play
-                                  the tracks.
-        """
+        """Play on prefered_service if it supports the uri type, else the default, else any backend that does."""
         self._perform_stop()
 
         if isinstance(tracks[0], str):
@@ -417,16 +282,14 @@ class AudioService:
 
         LOG.debug(f"track uri type: {uri_type}")
 
-        tracks = self._extract(tracks)  # ensure playable streams
+        tracks = self._extract(tracks)
 
-        # check if user requested a particular service
         if prefered_service and uri_type in prefered_service.supported_uris():
             selected_service = prefered_service
-        # check if default supports the uri
         elif self.default and uri_type in self.default.supported_uris():
             LOG.debug(f"Using default backend ({self.default.name})")
             selected_service = self.default
-        else:  # Check if any other service can play the media
+        else:
             LOG.debug("Searching the services")
             for s in self.service:
                 if uri_type in s.supported_uris():
@@ -449,7 +312,7 @@ class AudioService:
         try:
             self.current.play(repeat)
             self.current.ocp_start()
-        except Exception as e:
+        except Exception:
             LOG.exception(f"failed to play with {self.current}")
             self.current.ocp_error()
         self.play_start_time = time.monotonic()
@@ -469,18 +332,10 @@ class AudioService:
 
     @require_default_session()
     def _play(self, message):
-        """
-            Handler for mycroft.audio.service.play. Starts playback of a
-            tracklist. Also  determines if the user requested a special
-            service.
-
-            Args:
-                message: message bus message, not used but required
-        """
         with self.service_lock:
             tracks = message.data['tracks']
             repeat = message.data.get('repeat', False)
-            # Find if the user wants to use a specific backend
+            # a backend named in the utterance is preferred
             for s in self.service:
                 try:
                     if ('utterance' in message.data and
@@ -488,24 +343,17 @@ class AudioService:
                         prefered_service = s
                         LOG.debug(s.name + ' would be preferred')
                         break
-                except Exception as e:
+                except Exception:
                     LOG.error(f"failed to parse audio service name: {s}")
             else:
                 prefered_service = None
             try:
                 self.play(tracks, prefered_service, repeat)
-                # time.sleep(0.5)  # TODO: Was this hard-coded delay necessary?
             except Exception as e:
                 LOG.exception(e)
 
     @require_default_session()
     def _track_info(self, message):
-        """
-            Returns track info on the message bus.
-
-            Args:
-                message: message bus message, not used but required
-        """
         if self.current:
             track_info = self.current.track_info()
         else:
@@ -515,7 +363,6 @@ class AudioService:
 
     @require_default_session()
     def _list_backends(self, message):
-        """ Return a dict of available backends. """
         data = {}
         for s in self.service:
             info = {
@@ -528,9 +375,7 @@ class AudioService:
 
     @require_default_session()
     def _get_track_length(self, message):
-        """
-        getting the duration of the audio in milliseconds
-        """
+        """Reply with the track length in milliseconds."""
         dur = None
         if self.current:
             dur = self.current.get_track_length()
@@ -538,9 +383,7 @@ class AudioService:
 
     @require_default_session()
     def _get_track_position(self, message):
-        """
-        get current position in milliseconds
-        """
+        """Reply with the track position in milliseconds."""
         pos = None
         if self.current:
             pos = self.current.get_track_position()
@@ -548,36 +391,19 @@ class AudioService:
 
     @require_default_session()
     def _set_track_position(self, message):
-        """
-            Handle message bus command to go to position (in milliseconds)
-
-            Args:
-                message: message bus message
-        """
+        """Seek to data["position"], in milliseconds."""
         milliseconds = message.data.get("position")
         if milliseconds and self.current:
             self.current.set_track_position(milliseconds)
 
     @require_default_session()
     def _seek_forward(self, message):
-        """
-            Handle message bus command to skip X seconds
-
-            Args:
-                message: message bus message
-        """
         seconds = message.data.get("seconds", 1)
         if self.current:
             self.current.seek_forward(seconds)
 
     @require_default_session()
     def _seek_backward(self, message):
-        """
-            Handle message bus command to rewind X seconds
-
-            Args:
-                message: message bus message
-        """
         seconds = message.data.get("seconds", 1)
         if self.current:
             self.current.seek_backward(seconds)
@@ -590,7 +416,6 @@ class AudioService:
             except Exception as e:
                 LOG.error('shutdown of ' + s.name + ' failed: ' + repr(e))
 
-        # remove listeners
         self.bus.remove('mycroft.audio.service.play', self._play)
         self.bus.remove('mycroft.audio.service.queue', self._queue)
         self.bus.remove('mycroft.audio.service.pause', self._pause)
