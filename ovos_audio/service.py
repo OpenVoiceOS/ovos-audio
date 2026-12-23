@@ -559,11 +559,11 @@ class PlaybackService(Thread):
         ensure_volume = message.data.get("force_unmute", False)
         if ensure_volume:
             volume_poll: Message = self.bus.wait_for_response(Message("mycroft.volume.get"), timeout=0.3)
-            volume = volume_poll.data.get("percent", 0) if volume_poll else 80
+            volume = volume_poll.data.get("percent", 0) if volume_poll else 0.8
             muted = volume_poll.data.get("muted", False) if volume_poll else False
             volume_changed = False
             if volume == 0:
-                self.bus.emit(Message("mycroft.volume.set", {"percent": 80,
+                self.bus.emit(Message("mycroft.volume.set", {"percent": 0.8,
                                                              "play_sound": False}))
                 volume_changed = True
             elif muted:
