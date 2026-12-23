@@ -555,6 +555,27 @@ class TestHandleInstantPlay(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_ensure_volume_at_zero_plays_at_80_percent(self):
+        """The volume plugins answer and read `percent` as a fraction."""
+        svc = _make_svc()
+        level = [0]  # of the mixer, 0 to 100
+        heard = []
+        svc.bus.on("mycroft.volume.get", lambda m: svc.bus.emit(
+            m.response({"percent": level[0] / 100, "muted": False})))
+
+        def set_volume(message):
+            # as ovos-PHAL-plugin-alsa and ovos-PHAL-plugin-pulseaudio
+            level[0] = max(0, min(100, int(message.data["percent"] * 100)))
+
+        svc.bus.on("mycroft.volume.set", set_volume)
+        process = MagicMock()
+        process.wait.side_effect = lambda: heard.append(level[0])
+        with patch("ovos_audio.service.play_audio", return_value=process):
+            svc.handle_instant_play(Message("mycroft.audio.play_sound", {
+                "uri": "snd/start_listening.wav", "force_unmute": True}))
+        self.assertEqual(heard, [80])
+        self.assertEqual(level, [0])
+
     def test_ensure_volume_muted_sends_unmute(self):
         svc = _make_svc()
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:

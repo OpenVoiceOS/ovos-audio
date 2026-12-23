@@ -104,7 +104,7 @@ Queues a sound file or binary audio blob for playback in the TTS thread (seriali
 
 ### `handle_instant_play(message)`
 
-Plays a sound immediately, bypassing the TTS queue. Supports optional volume-restore logic via `force_unmute`.
+Plays a sound immediately, bypassing the TTS queue. With `force_unmute`, a volume of zero goes to 80 % for the sound, and a muted output is unmuted for it. The old state returns after the sound.
 
 ### `handle_b64_audio(message)`
 
