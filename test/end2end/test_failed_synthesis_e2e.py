@@ -120,6 +120,36 @@ class TestSpeakFails(FailedSynthesisCase):
         self.assert_topics(ENDED)
 
 
+class TestLaterRequestFails(FailedSynthesisCase):
+    """Audio of one session plays while the synthesis of another one fails."""
+
+    def play_then_fail(self, first_listen, second_listen):
+        h = self.start(FailingTTS())
+        playing, over = Event(), Event()
+        self.addCleanup(over.set)
+        process = MagicMock()
+        process.communicate.side_effect = lambda: (playing.set(), over.wait(5))
+        with patch("ovos_audio.playback.play_audio", return_value=process):
+            self.speak(h, "good", listen=first_listen, session=Session("first").serialize())
+            self.assertTrue(playing.wait(5))
+            self.speak(h, "bad", listen=second_listen, session=Session("second").serialize())
+            over.set()
+            self.assert_topics(STARTED, ENDED, *[LISTEN] * (first_listen or second_listen))
+        return [m.context["session"]["session_id"] for m in self.seen]
+
+    def test_a_question_that_played_opens_the_microphone(self):
+        self.assertEqual(self.play_then_fail(True, False), ["first"] * 3)
+
+    def test_a_question_that_failed_opens_the_microphone(self):
+        self.assertEqual(self.play_then_fail(False, True), ["first", "first", "second"])
+
+    def test_two_questions_open_the_microphone_once(self):
+        self.assertEqual(self.play_then_fail(True, True), ["first"] * 3)
+
+    def test_two_statements(self):
+        self.assertEqual(self.play_then_fail(False, False), ["first"] * 2)
+
+
 class TestSecondSentenceFails(FailedSynthesisCase):
     def setUp(self):
         self.tts = FailingTTS(sentence_tokenize=True)
