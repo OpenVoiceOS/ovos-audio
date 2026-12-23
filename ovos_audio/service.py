@@ -17,7 +17,7 @@ from ovos_config.config import Configuration
 from ovos_plugin_manager.g2p import get_g2p_lang_configs, get_g2p_supported_langs, get_g2p_module_configs
 from ovos_plugin_manager.tts import TTS
 from ovos_plugin_manager.tts import get_tts_supported_langs, get_tts_lang_configs, get_tts_module_configs
-from ovos_spec_tools import SpecMessage
+from ovos_spec_tools import SpecMessage, standardize_lang
 from ovos_utils.file_utils import resolve_resource_file
 from ovos_utils.log import LOG, deprecated
 from ovos_utils.metrics import Stopwatch
@@ -76,6 +76,16 @@ def _lang_options(cfgs: dict, lang: str, blacklist) -> list:
             voice["lang"] = voice.get("lang") or lang
             opts.append(voice)
     return opts
+
+
+def _session_lang(message: Message) -> Optional[str]:
+    """The language in the session of ``message.context``, None when it has none.
+
+    SessionManager.get() keeps the session of its first call for a message, so
+    it does not see a session that a transformer put in the context later.
+    """
+    lang = (message.context.get("session") or {}).get("lang")
+    return standardize_lang(lang) if lang else None
 
 
 class PlaybackService(Thread):
@@ -300,6 +310,7 @@ class PlaybackService(Thread):
 
             skill_id = message.data.get("meta", {}).get("skill") or message.context.get("skill_id")
             if skill_id and skill_id not in self.dialog_transform.blacklisted_skills:
+                dialog_lang = _session_lang(message) or sess.lang
                 utt2, message.context = self.dialog_transform.transform(dialog=utterance,
                                                                         context=message.context,
                                                                         sess=sess)
@@ -307,6 +318,12 @@ class PlaybackService(Thread):
                     LOG.debug(f"original dialog: {utterance}")
                     LOG.info(f"dialog transformed to: {utt2}")
                     utterance = utt2
+                    # a dialog transformer gets no data, so a translator names
+                    # the language of its text in the session it returns
+                    # (OVOS-TRANSFORM-1 §3.0, writeback to data.lang)
+                    new_lang = _session_lang(message)
+                    if new_lang and new_lang != dialog_lang:
+                        message.data["lang"] = new_lang
 
             listen = message.data.get('expect_response', False)
             if arrived != self._stop_generation:
