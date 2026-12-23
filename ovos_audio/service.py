@@ -15,6 +15,7 @@ from ovos_bus_client import Message, MessageBusClient
 from ovos_bus_client.session import SessionManager
 from ovos_config.config import Configuration
 from ovos_plugin_manager.g2p import get_g2p_lang_configs, get_g2p_supported_langs, get_g2p_module_configs
+from ovos_plugin_manager.templates.tts import StreamingTTS
 from ovos_plugin_manager.tts import TTS
 from ovos_plugin_manager.tts import get_tts_supported_langs, get_tts_lang_configs, get_tts_module_configs
 from ovos_spec_tools import SpecMessage, standardize_lang
@@ -76,6 +77,11 @@ def _lang_options(cfgs: dict, lang: str, blacklist) -> list:
             voice["lang"] = voice.get("lang") or lang
             opts.append(voice)
     return opts
+
+
+def _streams(tts: Optional[TTS]) -> bool:
+    """True when `execute` of the engine plays the audio and sends the end signals itself."""
+    return isinstance(tts, StreamingTTS) and bool(tts.config.get("enable_streaming"))
 
 
 def _session_lang(message: Message) -> Optional[str]:
@@ -256,24 +262,34 @@ class PlaybackService(Thread):
 
     def handle_b64_audio(self, message):
         """OVOS-AUDIO-1 §3.4 remote-client rendering: synthesise and emit the
-        audio b64-encoded on 'ovos.audio.speech' instead of playing it."""
+        audio b64-encoded on 'ovos.audio.speech' instead of playing it.
+
+        When the main and the fallback TTS fail, `audio` is None."""
         sess = SessionManager.get(message)
         stopwatch = Stopwatch()
         stopwatch.start()
         utterance = message.data['utterance']
         listen = message.data.get("listen", False)
-        sentence = self.tts.validate_ssml(utterance)
+        tts = self.tts
+        b64_audio = None
+        try:
+            b64_audio = self._b64_synth(tts, message)
+        except Exception as e:
+            LOG.exception(f"TTS synth failed! {e}")
+            if self._tts_hash != self._fallback_tts_hash:
+                try:
+                    with self.lock:
+                        fallback = self._get_tts_fallback()
+                    if fallback:
+                        b64_audio = self._b64_synth(fallback, message)
+                        tts = fallback
+                except Exception:
+                    LOG.exception(f"TTS FAILURE! utterance : {utterance}")
 
-        ctxt = self.tts._get_ctxt({"message": message})
-        wav, _ = self.tts.synth(sentence, ctxt)
-        # wav is an AudioFile from the TTS cache; str() gives its path
-        with open(str(wav), "rb") as f:
-            audio = f.read()
-
-        b64_audio = base64.b64encode(audio).decode("utf-8")
+        tts_id = tts.plugin_id if tts else ""
         payload = {"audio": b64_audio,
                    "listen": listen,
-                   'tts_id': self.tts.plugin_id,
+                   'tts_id': tts_id,
                    "utterance": utterance}
         # The bus client's emit_legacy flag mirrors this onto the legacy
         # speak:b64_audio.response; a hand-emitted legacy reply would go on the wire twice.
@@ -285,7 +301,16 @@ class PlaybackService(Thread):
         stopwatch.stop()
         report_timing(sess.session_id, stopwatch,
                       {'utterance': utterance,
-                       'tts': self.tts.plugin_id})
+                       'tts': tts_id})
+
+    @staticmethod
+    def _b64_synth(tts: TTS, message: Message) -> str:
+        """The base64 audio of the utterance of `message`."""
+        sentence = tts.validate_ssml(message.data['utterance'])
+        wav, _ = tts.synth(sentence, tts._get_ctxt({"message": message}))
+        # wav is an AudioFile from the TTS cache; str() gives its path
+        with open(str(wav), "rb") as f:
+            return base64.b64encode(f.read()).decode("utf-8")
 
     @require_default_session()
     def handle_speak(self, message):
@@ -414,15 +439,23 @@ class PlaybackService(Thread):
                 self._fallback_tts_hash = _ftts_hash
 
     def execute_tts(self, utterance, ident, listen=False, message: Message = None):
-        """Speak with the main TTS; on failure, with the fallback TTS."""
+        """Speak with the main TTS; on failure, with the fallback TTS.
+
+        When both fail, the turn still ends: OVOS-AUDIO-1 §3.2 guarantees the end signal."""
         LOG.info("Speak: " + utterance)
         with self.lock:
             try:
                 self.tts.execute(utterance, ident, listen, message=message)
+                return
             except Exception as e:
                 LOG.exception(f"TTS synth failed! {e}")
-                if self._tts_hash != self._fallback_tts_hash:
-                    self.execute_fallback_tts(utterance, ident, listen, message)
+            if self._tts_hash != self._fallback_tts_hash and \
+                    self.execute_fallback_tts(utterance, ident, listen, message):
+                return
+            if not _streams(self.tts) and not _streams(self.fallback_tts):
+                message = message or Message(SpecMessage.SPEAK,
+                                             context={"session": {"session_id": ident}})
+                self.playback_thread.end_failed(listen, message)
 
     def _get_tts_fallback(self) -> Optional[TTS]:
         if not self.fallback_tts:
@@ -438,17 +471,20 @@ class PlaybackService(Thread):
 
         return self.fallback_tts
 
-    def execute_fallback_tts(self, utterance, ident, listen, message: Message = None):
+    def execute_fallback_tts(self, utterance, ident, listen, message: Message = None) -> bool:
+        """Speak with the fallback TTS; False when there is none or it fails."""
         try:
             tts = self._get_tts_fallback()
             if tts is None:
                 LOG.error("No fallback TTS available and main TTS failed!")
-                return
+                return False
             LOG.debug("TTS fallback, utterance : " + str(utterance))
             tts.execute(utterance, ident, listen, message=message)
+            return True
         except Exception as e:
             LOG.error(e)
             LOG.exception(f"TTS FAILURE! utterance : {utterance}")
+            return False
 
     @property
     def is_speaking(self) -> bool:

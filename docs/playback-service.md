@@ -74,6 +74,8 @@ The fallback TTS is:
 - Lazy-loaded on first failure otherwise
 - Skipped if `disable_fallback=True` or if `fallback_module` equals `module`
 
+When no engine can speak, the turn still ends. After the audio that is already in the queue, the `PlaybackThread` emits `ovos.audio.output.ended` for the request, then `ovos.mic.listen` when the request had `expect_response`. It emits no `ovos.audio.output.started` when no audio of the request played. If a part of the utterance played and its end signal is already sent, the thread does not send it again. An engine that streams its audio (`enable_streaming`) sends its own end signals.
+
 ---
 
 ## Key Methods
@@ -111,6 +113,8 @@ Plays a sound immediately, bypassing the TTS queue. Supports optional volume-res
 Synthesizes an utterance and returns the audio base64-encoded on the bus instead of playing it. Useful for remote TTS integrations.
 
 The `utterance` can contain SSML, the same as on `speak`.
+
+When the main TTS fails, the fallback TTS synthesizes the utterance. When no engine can synthesize it, the reply has `audio` set to `null`, the same as the reply of the HiveMind audio protocol. With `listen`, `ovos.mic.listen` follows the reply in both cases.
 
 ### `handle_stop(message)`
 
