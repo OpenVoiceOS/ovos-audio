@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.3.5a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.5a1) (2026-12-23)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.4a2...2.3.5a1)
+
+**Closed issues:**
+
+- A track callback that arrives after a stop raises AttributeError and ends the thread of the player [\#277](https://github.com/OpenVoiceOS/ovos-audio/issues/277)
+
+**Merged pull requests:**
+
+- fix: ignore a stopped player in the track callback [\#280](https://github.com/OpenVoiceOS/ovos-audio/pull/280) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.3.4a2](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.4a2) (2026-12-23)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.4a1...2.3.4a2)
@@ -317,17 +329,9 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.0.2a1...2.1.0a1)
 
-**Merged pull requests:**
-
-- feat: adopt AUDIO-1 spec output topics \(dual-namespace\) [\#171](https://github.com/OpenVoiceOS/ovos-audio/pull/171) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.0.2a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.0.2a1) (2026-06-25)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.0.1a1...2.0.2a1)
-
-**Merged pull requests:**
-
-- fix: floor media-plugin chromecast/spotify to bus-client-2.x prereleases [\#169](https://github.com/OpenVoiceOS/ovos-audio/pull/169) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.0.1a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.0.1a1) (2026-06-25)
 
