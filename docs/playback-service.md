@@ -108,7 +108,7 @@ Plays a sound immediately, bypassing the TTS queue. Supports optional volume-res
 
 ### `handle_b64_audio(message)`
 
-Synthesizes an utterance and returns the audio base64-encoded on the bus instead of playing it. Useful for remote TTS integrations.
+Synthesizes an utterance and returns the audio base64-encoded on the bus instead of playing it. Useful for remote TTS integrations. The answer is a reply: its `destination` is the `source` of the request, so a bridge can deliver it to the client that asked.
 
 The `utterance` can contain SSML, the same as on `speak`.
 
