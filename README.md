@@ -16,7 +16,7 @@ see: docs/index.md
 uv pip install --prerelease=allow "ovos-audio[extras]"
 ```
 
-`--prerelease=allow` is necessary: the stable release on PyPI does not listen to the bus topics that these pages use.
+`--prerelease=allow` is necessary: the stable release on PyPI does not subscribe to `ovos.utterance.speak`, `ovos.audio.queue` and `ovos.audio.play_sound`, which these pages use.
 
 The `extras` group adds TTS plugins, a dialog normalizer and media backends. [Configuration](docs/configuration.md#what-the-extras-group-installs) lists them. Without the group, install a TTS plugin yourself.
 

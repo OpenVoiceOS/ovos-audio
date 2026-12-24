@@ -44,11 +44,11 @@ The service also loads OCP, which has its own bus API. OCP comes from `ovos-plug
 
 ## Which backend plays
 
-The service reads the type (the scheme) of the first URI. Then it sends each URI through the stream extractors of `ovos-plugin-manager`, which turn a page address into a stream address. It selects a backend that supports the type:
+When the service starts a playback, it reads the type (the scheme) of the first URI. Then it sends each URI through the stream extractors of `ovos-plugin-manager`, which turn a page address into a stream address. It selects a backend that supports the type:
 
 1. The backend whose name is in `data.utterance`.
 2. The backend of `Audio.default-backend`. When no backend has that name, the first one that loaded.
-3. The first backend that supports the type. Local backends come before remote backends.
+3. The first backend that supports the type, in the order in which the service loaded the backends.
 
 When no backend supports the type, the service sends `ovos.common_play.media.state` with the state for invalid media.
 
@@ -77,7 +77,7 @@ When no backend supports the type, the service sends `ovos.common_play.media.sta
 | `recognizer_loop:record_end` | `_restore_volume_after_record` | Restore the volume when no speech follows |
 | `ovos.utterance.handled` | `_restore_volume_on_handled` | Restore the volume when no speech plays |
 
-A track is a URI, or a pair of a URI and a MIME type. The MIME type does not reach the backend. A stop within one second of the start of a playback has no effect.
+A track is a URI, or a pair of a URI and a MIME type. When the service starts a playback, it drops the MIME type. When `mycroft.audio.service.queue` adds tracks to an active backend, the backend gets them unchanged: the service runs no stream extractor and does not drop the MIME type. A stop within one second of the start of a playback has no effect.
 
 The service ignores these messages from a session other than `default`, unless [`validate_source`](playback-service.md#use-from-python) is `False`.
 
