@@ -33,6 +33,10 @@ class PlaybackThread(Thread):
         # requests that a stop cancelled, by identity: a Message compares by
         # content, and the TTS plugin changes it for each audio entry
         self._cancelled = WeakValueDictionary()
+        # request of the last end signal
+        self._last_ended: Optional[Message] = None
+        # (listen, message) of the last entry that played
+        self._last_played = (False, None)
         self._started = Event()
         self.tts_transform = TTSTransformersService(self.bus)
         self.g2p = None
@@ -103,6 +107,7 @@ class PlaybackThread(Thread):
         if self._processing_queue:
             self.end_audio(listen, message)
             self._processing_queue = False
+            self._last_ended = message
         # the only safe time to curate the caches of all TTS objects
         TTSContext.curate_caches()
         self.blink(0.2)
@@ -110,6 +115,7 @@ class PlaybackThread(Thread):
     def _play(self):
         try:
             data, visemes, listen, tts_id, message = self._now_playing
+            self._last_played = (listen, message)
 
             self.on_start(message)
 
@@ -151,7 +157,10 @@ class PlaybackThread(Thread):
         self._now_playing = None
 
     def run(self, cb=None):
-        """Play each queue entry (data, visemes, listen, tts_id, message) in turn."""
+        """Play each queue entry (data, visemes, listen, tts_id, message) in turn.
+
+        An entry with no data ends a request whose synthesis failed.
+        """
         LOG.info("PlaybackThread started")
         self._do_playback.set()
         self._started.set()
@@ -163,6 +172,9 @@ class PlaybackThread(Thread):
                     if self.queue.empty():
                         # an earlier entry of this request may have started
                         self.on_end(message=message)
+                    continue
+                if data is None:
+                    self._end_failed(listen, message)
                     continue
                 self._now_playing = (data, visemes, listen, tts_id, message)
                 self._play()
@@ -184,6 +196,25 @@ class PlaybackThread(Thread):
         if self._now_playing:
             self._play()
         self._do_playback.set()
+
+    def end_failed(self, listen: bool, message: Message):
+        """End the request `message`, whose synthesis failed, after the audio
+        that is already in the queue."""
+        self.queue.put((None, None, listen, None, message))
+
+    def _end_failed(self, listen: bool, message: Message):
+        if not self.queue.empty():
+            return  # as after any entry, the last one in the queue ends the output
+        if self._processing_queue:
+            # OVOS-AUDIO-1 §5.2: the output ends with the last completed item
+            played_listen, played = self._last_played
+            self.on_end(played_listen, played)
+            listen = listen and not played_listen
+        # the audio of an earlier chunk can be over, and its end signal sent
+        elif message is not self._last_ended:
+            self.bus.emit(message.forward(SpecMessage.AUDIO_OUTPUT_ENDED))
+        if listen:
+            self.bus.emit(message.forward(SpecMessage.MIC_LISTEN))
 
     def cancel(self, message: Message):
         """Discard every entry that the request `message` queued, also an
