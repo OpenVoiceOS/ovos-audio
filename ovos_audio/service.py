@@ -277,10 +277,10 @@ class PlaybackService(Thread):
                    "utterance": utterance}
         # The bus client's emit_legacy flag mirrors this onto the legacy
         # speak:b64_audio.response; a hand-emitted legacy reply would go on the wire twice.
-        self.bus.emit(message.forward(SpecMessage.AUDIO_SPEECH, payload))
+        self.bus.emit(message.reply(SpecMessage.AUDIO_SPEECH, payload))
         if listen:
             # OVOS-AUDIO-1 §3.4: re-open the remote client's mic, after the audio
-            self.bus.emit(message.forward(SpecMessage.MIC_LISTEN))
+            self.bus.emit(message.reply(SpecMessage.MIC_LISTEN))
 
         stopwatch.stop()
         report_timing(sess.session_id, stopwatch,

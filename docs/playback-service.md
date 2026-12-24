@@ -108,7 +108,9 @@ Plays a sound immediately, bypassing the TTS queue. Supports optional volume-res
 
 ### `handle_b64_audio(message)`
 
-Synthesizes an utterance and returns the audio base64-encoded on the bus instead of playing it. Useful for remote TTS integrations.
+Synthesizes an utterance and returns the audio base64-encoded on the bus instead of playing it. Useful for remote TTS integrations. The answer is a reply: its `destination` is the `source` of the request, so a bridge can deliver it to the client that asked.
+
+A HiveMind server that runs ovos-audio together with an audio binary protocol plugin needs `hivemind-core>=5.4.22a1`, and `hivemind-audio-binary-protocol>=2.3.2a1` or `hivemind-wyoming-binary-protocol>=0.2.1a1`. With older versions, the plugin and ovos-audio both answer the request, and the satellite plays the speech two times.
 
 The `utterance` can contain SSML, the same as on `speak`.
 
