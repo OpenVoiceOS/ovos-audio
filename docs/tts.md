@@ -34,7 +34,7 @@ A queue entry is a tuple:
 
 For each entry, the thread does these steps:
 
-1. When no audio played before it, it sends `ovos.audio.output.started`.
+1. When the queue was idle before this entry, it sends `ovos.audio.output.started`.
 2. It runs the [TTS transformers](transformers.md) on the file.
 3. It sends `recognizer_loop:utterance_start`.
 4. It plays the file and sends the mouth movements.
@@ -46,9 +46,11 @@ The thread reads `listen` from the last entry only. A question that has more aud
 
 A streaming TTS plugin with `enable_streaming` can play its audio itself, while it synthesizes. That audio does not go through the queue: the plugin sends the start and end signals, and TTS transformers do not run on it.
 
+For a streamed sentence, the plugin also sends `ovos.common_play.duck` and `ovos.common_play.unduck`, unless `tts.pulse_duck` is `true`. It does not read `ocp_cork` or `ocp_duck`. A fallback plugin reads `pulse_duck` only from its own block in `tts`.
+
 ## Ducking
 
-These keys under `tts` control what happens to other media during speech:
+These keys under `tts` control what happens to other media while the playback queue plays:
 
 | Key | At the start of speech | At the end of speech |
 | :--- | :--- | :--- |

@@ -30,7 +30,7 @@ The service synthesizes one request at a time. For each `ovos.utterance.speak`:
 
 The TTS plugin takes the language from the session of the message. After a translation by a dialog transformer, the plugin can get the language of the original text: [issue 284](https://github.com/OpenVoiceOS/ovos-audio/issues/284).
 
-A [stop](bus-api.md#stop) that arrives during these steps drops the request.
+A [stop](bus-api.md#stop) that arrives during these steps drops the request. It does not end audio that a [streaming engine](tts.md#streaming-engines) plays.
 
 ## Fallback TTS
 
@@ -40,6 +40,8 @@ With `preload_fallback` set to `true`, the service loads the fallback plugin at 
 
 The fallback covers synthesis errors only. When the main plugin fails to load at start, the service reports an error. It then has no TTS engine, does not use the fallback and does not watch the configuration. Correct the configuration and restart the service.
 
+When only the preloaded fallback plugin fails to load, the service reports an error. It then becomes ready with the main plugin. It does not watch the configuration in this case.
+
 ## Status
 
 | State | When |
@@ -47,7 +49,7 @@ The fallback covers synthesis errors only. When the main plugin fails to load at
 | started | The constructor begins |
 | alive | The service thread runs |
 | ready | A TTS engine loaded |
-| error | No TTS engine loaded |
+| error | The main TTS plugin or the preloaded fallback plugin did not load |
 | stopping | `shutdown()` runs |
 
 ## Use from Python

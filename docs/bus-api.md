@@ -59,8 +59,8 @@ The text of a speech request can hold SSML. The TTS plugin removes the tags that
 | `ovos.audio.is_speaking` | Reply to a status request, with `{"speaking": true}` or `false` |
 | `ovos.audio.play_sound.response` | The sound of `ovos.audio.play_sound` ended |
 | `mycroft.stop.handled` | A stop found audio that played or a request that waited |
-| `ovos.common_play.cork`, `ovos.common_play.uncork` | Around playback, with `tts.ocp_cork` |
-| `ovos.common_play.duck`, `ovos.common_play.unduck` | Around playback, with `tts.ocp_duck` |
+| `ovos.common_play.cork`, `ovos.common_play.uncork` | Around queue playback, with `tts.ocp_cork` |
+| `ovos.common_play.duck`, `ovos.common_play.unduck` | Around queue playback, with `tts.ocp_duck`. A [streaming engine](tts.md#streaming-engines) also sends them around a stream |
 
 The reply to a status request uses the request topic. The service also sends it on `mycroft.audio.is_speaking`. The reply to `ovos.audio.play_sound` also goes out as `mycroft.audio.play_sound.response`.
 
@@ -100,6 +100,8 @@ A stop on `ovos.stop` or `ovos.audio.stop` does these things when audio plays or
 - It sends `mycroft.stop.handled` with `{"by": "TTS"}`.
 
 For a dropped request, the service sends no `ovos.mic.listen`. It sends `ovos.audio.output.ended` when no other audio plays or waits, so a sender that waits for the end continues.
+
+A stop does not end the audio that a TTS engine streams (`enable_streaming`). The engine plays the text to the end. Then it opens the microphone, when the request asked to listen. See [streaming engines](tts.md#streaming-engines).
 
 A request that arrives after the stop plays. A stop has an effect on all sessions: [issue 265](https://github.com/OpenVoiceOS/ovos-audio/issues/265).
 

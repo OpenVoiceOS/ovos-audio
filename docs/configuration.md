@@ -48,6 +48,8 @@ The default is the value that the code of this repository uses when the key is n
 
 `Audio.backends` also holds one block for each legacy backend. The keys `dialog_transformers` and `tts_transformers` are on the [transformers](transformers.md) page.
 
+The audio that a [streaming TTS engine](tts.md#streaming-engines) plays does not follow `ocp_cork` or `ocp_duck`.
+
 The default `mycroft.conf` of `ovos-config` sets `tts.module` to `ovos-tts-plugin-server` and sets no fallback plugin.
 
 ## Changes while the service runs
