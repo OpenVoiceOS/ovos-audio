@@ -1,153 +1,87 @@
-# PlaybackService
+# Playback service
 
-**Module:** `ovos_audio.service.PlaybackService`
+<!-- agent-hint
+covers: startup, the path of a speech request, TTS loading and fallback, status and use from Python
+source: ovos_audio/service.py, ovos_audio/__main__.py
+generated: no
+verify: python3 docs/check_examples.py
+see: docs/bus-api.md, docs/tts.md
+-->
 
-`PlaybackService` is the top-level daemon for `ovos-audio`. It is a `Thread` subclass that:
+`PlaybackService` in `ovos_audio/service.py` is the service that the `ovos-audio` command runs. This page tells what it does with a request, and how to run it from Python.
 
-1. Initialises the TTS plugin and optionally the fallback TTS
-2. Starts the `PlaybackThread` for queued audio output
-3. Initialises `DialogTransformersService` for pre-TTS text rewriting
-4. Optionally starts the legacy `AudioService` for media playback backends
-5. Registers all bus event handlers
+## Startup
 
----
+The service does these steps:
 
-## Constructor
+1. It connects to the messagebus and subscribes to its [topics](bus-api.md).
+2. It loads the dialog transformers.
+3. It starts the playback thread, which loads the TTS transformers.
+4. It loads the TTS plugin, then the fallback plugin.
+5. It loads the [legacy audio service](audio-service.md), when `enable_old_audioservice` is `true`.
 
-```python
-PlaybackService(
-    ready_hook=on_ready,
-    error_hook=on_error,
-    stopping_hook=on_stopping,
-    alive_hook=on_alive,
-    started_hook=on_started,
-    watchdog=lambda: None,
-    bus=None,
-    disable_ocp=None,
-    validate_source=True,
-    tts=None,
-    disable_fallback=False
-)
-```
+## The path of a speech request
 
-| Parameter | Description |
-|---|---|
-| `bus` | `MessageBusClient` instance; created automatically if `None` |
-| `disable_ocp` | Disable OCP inside `AudioService`; reads `disable_ocp` from config if `None` |
-| `validate_source` | If `True`, only handle audio from sessions with `session_id == "default"` (local mic only) |
-| `tts` | Pre-created `TTS` instance; if provided, auto-reload on config change is disabled |
-| `disable_fallback` | If `True`, never load or use the fallback TTS plugin |
+The service synthesizes one `ovos.utterance.speak` request at a time. For each request:
 
-`ProcessStatus` lifecycle hook parameters (`ready_hook`, etc.) follow the standard OVOS process status pattern.
+1. It waits for the request before it to finish.
+2. It runs the [dialog transformers](transformers.md), when the request names a skill in `data.meta.skill` or `context.skill_id`.
+3. It gives the text to the TTS plugin. The plugin synthesizes the audio and puts it in the [playback queue](tts.md).
 
----
+The TTS plugin takes the language from the session of the message. After a translation by a dialog transformer, the plugin can get the language of the original text: [issue 284](https://github.com/OpenVoiceOS/ovos-audio/issues/284).
 
-## TTS Loading and Reload
-
-On startup, `_maybe_reload_tts()` is called to load the configured TTS plugin. It is also registered as a config watcher so it fires whenever `mycroft.conf` changes.
-
-```python
-# In mycroft.conf
-{
-  "tts": {
-    "module": "ovos-tts-plugin-mimic3",
-    "ovos-tts-plugin-mimic3": { ... },
-    "fallback_module": "ovos-tts-plugin-server",
-    "preload_fallback": true
-  }
-}
-```
-
-Reload happens only when the config hash for the plugin's section changes. The old TTS instance is shut down before the new one is created.
-
----
+A [stop](bus-api.md#stop) that arrives during these steps drops the request. It does not end audio that a [streaming engine](tts.md#streaming-engines) plays: [issue 295](https://github.com/OpenVoiceOS/ovos-audio/issues/295).
 
 ## Fallback TTS
 
-If the primary TTS plugin raises an exception during `execute_tts()`, `execute_fallback_tts()` is called.
+The fallback plugin speaks when the main plugin raises an error during synthesis. Set it with `tts.fallback_module`. It gets the full text of the request, so a user can hear a part two times: [issue 287](https://github.com/OpenVoiceOS/ovos-audio/issues/287).
 
-The fallback TTS is:
-- Loaded at startup if `preload_fallback: true` (default) and `fallback_module` is set
-- Lazy-loaded on first failure otherwise
-- Skipped if `disable_fallback=True` or if `fallback_module` equals `module`
+With `preload_fallback` set to `true`, the service loads the fallback plugin at start. It does not preload a fallback that has the same name as the main plugin. With `false`, it loads the fallback at the first failure.
 
----
+The fallback covers synthesis errors only. When the main plugin fails to load at start, the service reports an error. It then has no TTS engine, does not use the fallback and does not watch the configuration. Correct the configuration and restart the service.
 
-## Key Methods
+When only the preloaded fallback plugin fails to load, the service reports an error. It then becomes ready with the main plugin. It does not watch the configuration in this case.
 
-### `handle_speak(message)`
-
-Handles the `speak` bus event. Flow:
-
-1. Acquire `playback_lock`
-2. Extract `utterance` and `session` from the message
-3. Run `DialogTransformersService.transform()` to optionally rewrite the text
-4. Call `execute_tts(utterance, session_id, listen, message)`
-5. Report timing metrics
-
-### `execute_tts(utterance, ident, listen, message)`
-
-Calls `tts.execute()` with the utterance. On failure, falls back to `execute_fallback_tts()`.
-
-### `handle_queue_audio(message)`
-
-Queues a sound file or binary audio blob for playback in the TTS thread (serialised with speech). Accepts:
-- `uri` — file path or resource URI
-- `binary_data` — hex-encoded byte string with optional `audio_ext`
-
-### `handle_instant_play(message)`
-
-Plays a sound immediately, bypassing the TTS queue. Supports optional volume-restore logic via `force_unmute`.
-
-### `handle_b64_audio(message)`
-
-Synthesizes an utterance and returns the audio base64-encoded on the bus instead of playing it. Useful for remote TTS integrations.
-
-### `handle_stop(message)`
-
-Clears the `PlaybackThread` queue on `mycroft.stop`.
-
----
-
-## `@require_default_session()`
-
-A decorator defined in `ovos_audio.utils` that guards bus handlers: if `validate_source=True`, only messages from `session_id == "default"` (the local mic) are processed. Messages from remote satellites or HiveMind nodes are silently ignored.
-
----
-
-## ProcessStatus
-
-`PlaybackService` uses `ProcessStatus('audio', ...)` to track and broadcast its lifecycle state. Transitions:
+## Status
 
 | State | When |
-|---|---|
-| `started` | Constructor finished |
-| `alive` | `run()` called |
-| `ready` | TTS is loaded |
-| `error` | TTS failed to load |
-| `stopping` | `shutdown()` called |
+| :--- | :--- |
+| started | The constructor begins |
+| alive | The service thread runs |
+| ready | A TTS engine loaded |
+| error | The main TTS plugin or the preloaded fallback plugin did not load |
+| stopping | `shutdown()` runs |
+
+## Use from Python
+
+```python
+from ovos_audio.service import PlaybackService
+from ovos_utils import wait_for_exit_signal
+
+service = PlaybackService(disable_ocp=True)
+service.daemon = True
+service.start()
+wait_for_exit_signal()
+service.shutdown()
+```
+
+| Parameter | Default | Effect |
+| :--- | :--- | :--- |
+| `ready_hook` | log line | Called when the state is ready |
+| `error_hook` | log line | Called with the error |
+| `stopping_hook` | log line | Called at shutdown |
+| `alive_hook` | log line | Called when the thread runs |
+| `started_hook` | log line | Called when the constructor begins |
+| `watchdog` | empty function | Accepted and not used |
+| `bus` | `None` | Bus client. With `None`, the service makes a `MessageBusClient` |
+| `disable_ocp` | `None` | With `None`, the service reads `disable_ocp` from the configuration |
+| `validate_source` | `True` | Play only requests of the session `default` |
+| `tts` | `None` | A TTS engine that you made |
+| `disable_fallback` | `False` | Do not load the fallback plugin at start |
+
+With `tts`, the service builds no engine, reloads nothing and uses no fallback plugin. It does not call `init` on your engine. Call `service.tts.init(service.bus, service.playback_thread)` before the first request.
+
+With `disable_fallback=True`, the service still loads the fallback plugin when the main plugin fails and `tts.fallback_module` is set.
 
 ---
-
-## Bus Events Handled
-
-| Event | Handler | Description |
-|---|---|---|
-| `speak` | `handle_speak` | Synthesize and play TTS |
-| `speak:b64_audio` | `handle_b64_audio` | Synthesize and return as base64 |
-| `mycroft.stop` | `handle_stop` | Stop current TTS playback |
-| `mycroft.audio.speech.stop` | `handle_stop` | Stop current TTS playback |
-| `mycroft.audio.speak.status` | `handle_speak_status` | Reply with `{"speaking": bool}` |
-| `mycroft.audio.queue` | `handle_queue_audio` | Queue sound file in TTS thread |
-| `mycroft.audio.play_sound` | `handle_instant_play` | Play sound immediately |
-| `ovos.languages.tts` | `handle_get_languages_tts` | Reply with supported TTS languages |
-| `opm.tts.query` | `handle_opm_tts_query` | Reply with TTS plugin metadata |
-| `opm.g2p.query` | `handle_opm_g2p_query` | Reply with G2P plugin metadata |
-| `opm.audio.query` | `handle_opm_audio_query` | Deprecated; returns empty response |
-
-## Bus Events Emitted
-
-| Event | When |
-|---|---|
-| `mycroft.stop.handled` | After TTS queue is cleared on stop |
-| `mycroft.audio.is_speaking` | In reply to `mycroft.audio.speak.status` |
+[← Prev](bus-api.md) · [Home](index.md) · [Next →](tts.md)

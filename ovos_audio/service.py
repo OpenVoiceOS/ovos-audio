@@ -2,7 +2,7 @@ import base64
 import json
 import os
 import warnings
-import os.path
+from contextlib import contextmanager
 from hashlib import md5
 from os.path import exists
 from queue import Queue
@@ -11,17 +11,18 @@ from threading import Thread, Lock
 from typing import Optional
 
 import binascii
-import time
 from ovos_bus_client import Message, MessageBusClient
 from ovos_bus_client.session import SessionManager
 from ovos_config.config import Configuration
 from ovos_plugin_manager.g2p import get_g2p_lang_configs, get_g2p_supported_langs, get_g2p_module_configs
 from ovos_plugin_manager.tts import TTS
 from ovos_plugin_manager.tts import get_tts_supported_langs, get_tts_lang_configs, get_tts_module_configs
+from ovos_spec_tools import SpecMessage, standardize_lang
 from ovos_utils.file_utils import resolve_resource_file
 from ovos_utils.log import LOG, deprecated
 from ovos_utils.metrics import Stopwatch
 from ovos_utils.process_utils import ProcessStatus, StatusCallbackMap
+from ovos_utils.skill_installer import ServiceInstaller
 from ovos_utils.sound import play_audio
 
 from ovos_audio.audio import AudioService
@@ -51,6 +52,42 @@ def on_stopping():
     LOG.info('TTS service is shutting down...')
 
 
+def tts_config_hash(tts_config: dict, module: str) -> int:
+    """Hash what decides whether a TTS engine has to be rebuilt.
+
+    The module name is part of the hash: two plugins with no settings block
+    hash the same block, and a swap between them must still rebuild.
+    """
+    return hash(json.dumps({"module": module,
+                            "config": tts_config.get(module, {})},
+                           sort_keys=True))
+
+
+def _lang_options(cfgs: dict, lang: str, blacklist) -> list:
+    blacklist = blacklist or []
+    opts = []
+    for engine, configs in cfgs.items():
+        if engine in blacklist:
+            continue
+        plugin_display_name = engine.replace("_", " ").replace("-", " ").title()
+        for voice in configs:
+            voice["plugin_name"] = plugin_display_name
+            voice["engine"] = engine
+            voice["lang"] = voice.get("lang") or lang
+            opts.append(voice)
+    return opts
+
+
+def _session_lang(message: Message) -> Optional[str]:
+    """The language in the session of ``message.context``, None when it has none.
+
+    SessionManager.get() keeps the session of its first call for a message, so
+    it does not see a session that a transformer put in the context later.
+    """
+    lang = (message.context.get("session") or {}).get("lang")
+    return standardize_lang(lang) if lang else None
+
+
 class PlaybackService(Thread):
     def __init__(self, ready_hook=on_ready, error_hook=on_error,
                  stopping_hook=on_stopping, alive_hook=on_alive,
@@ -77,7 +114,11 @@ class PlaybackService(Thread):
         self.disable_fallback = disable_fallback
         self.fallback_tts: Optional[TTS] = None
         self._fallback_tts_hash = None
-        self._last_stop_signal = 0
+        # bumped by every stop; a request that arrived under an older value is dropped
+        self._stop_generation = 0
+        self._pending_requests = set()
+        # (message, stop generation on arrival) of the request that holds playback_lock
+        self._holder = None
         self.validate_source = validate_source
 
         if not bus:
@@ -86,6 +127,8 @@ class PlaybackService(Thread):
         self.bus = bus
         self.status.bind(self.bus)
         self.init_messagebus()
+        # pip installs over the bus, gated by 'skills.installer.allow_pip'
+        self.installer = ServiceInstaller(self.bus, service_name="ovos_audio")
         self.dialog_transform = DialogTransformersService(self.bus)
         if TTS.queue is None:
             TTS.queue = Queue()
@@ -115,79 +158,25 @@ class PlaybackService(Thread):
 
     @staticmethod
     def get_tts_lang_options(lang, blacklist=None):
-        """ returns a list of options to be consumed by an external UI
-        each dict contains metadata about the plugins
-
-        eg:
-          [{"engine": "ovos-tts-plugin-mimic3",
-          "offline": True,
-          "lang": "en-us",
-          "gender": "male",
-          "voice": "ap",
-          "display_name": "Alan Pope",
-          "plugin_name": 'OVOS TTS Plugin Mimic3'}]
-        """
-        blacklist = blacklist or []
-        opts = []
-        cfgs = get_tts_lang_configs(lang=lang, include_dialects=True)
-        for engine, configs in cfgs.items():
-            if engine in blacklist:
-                continue
-            # For Display purposes, we want to show the engine name without the underscore or dash and capitalized all
-            plugin_display_name = engine.replace("_", " ").replace("-", " ").title()
-            for voice in configs:
-                voice["plugin_name"] = plugin_display_name
-                voice["engine"] = engine
-                voice["lang"] = voice.get("lang") or lang
-                opts.append(voice)
-        return opts
+        """Voice configs for a UI, each with "engine", "lang" and "plugin_name" set."""
+        return _lang_options(get_tts_lang_configs(lang=lang, include_dialects=True),
+                             lang, blacklist)
 
     @staticmethod
     def get_g2p_lang_options(lang, blacklist=None):
-        """ returns a list of options to be consumed by an external UI
-        each dict contains metadata about the plugins
-
-        eg:
-          [{"engine": "ovos-g2p-plugin-mimic",
-          "offline": True,
-          "lang": "en-us",
-          "native_alphabet": "ARPA",
-          "display_name": "Mimic G2P",
-          "plugin_name": 'OVOS G2P Plugin Mimic'}]
-        """
-        blacklist = blacklist or []
-        opts = []
-        cfgs = get_g2p_lang_configs(lang=lang, include_dialects=True)
-        for engine, configs in cfgs.items():
-            if engine in blacklist:
-                continue
-            # For Display purposes, we want to show the engine name without the underscore or dash and capitalized all
-            plugin_display_name = engine.replace("_", " ").replace("-", " ").title()
-            for voice in configs:
-                voice["plugin_name"] = plugin_display_name
-                voice["engine"] = engine
-                voice["lang"] = voice.get("lang") or lang
-                opts.append(voice)
-        return opts
+        """G2P configs for a UI, each with "engine", "lang" and "plugin_name" set."""
+        return _lang_options(get_g2p_lang_configs(lang=lang, include_dialects=True),
+                             lang, blacklist)
 
     @staticmethod
     @deprecated("audio service moved to ovos-media", "0.1.0")
     def get_audio_options(blacklist=None):
-        """ returns a list of options to be consumed by an external UI
-        each dict contains metadata about the plugins
-
-        eg:
-          [{"type": "ovos_common_play",
-          "active": True,
-          "plugin_name": 'Ovos Common Play'}]
-        """
         warnings.warn(
             "'get_audio_options' is deprecated and will be removed in a future release.",
             DeprecationWarning,
             stacklevel=2,
         )
-        opts = []
-        return opts
+        return []
 
     def handle_opm_tts_query(self, message):
         """ Responds to opm.tts.query with data about installed plugins
@@ -241,24 +230,12 @@ class PlaybackService(Thread):
 
     @deprecated("audio service moved to ovos-media", "0.1.0")
     def handle_opm_audio_query(self, message):
-        """ Responds to opm.audio.query with data about installed plugins
-
-        Response message.data will contain:
-        "plugins" - [list_of_plugins]
-        "configs" - {backend_name: backend_cfg}}
-        "options" - {lang: [list_of_valid_ui_metadata]}
-        """
         warnings.warn(
             "'handle_opm_audio_query' is deprecated and will be removed in a future release.",
             DeprecationWarning,
             stacklevel=2,
         )
-        data = {
-            "plugins": [],
-            "configs": {},
-            "options": {}
-        }
-        self.bus.emit(message.response(data))
+        self.bus.emit(message.response({"plugins": [], "configs": {}, "options": {}}))
 
     def run(self):
         self.status.set_alive()
@@ -272,34 +249,38 @@ class PlaybackService(Thread):
                     LOG.warning('No audio backends loaded! '
                                 'Audio playback is not available')
                     LOG.info("Running audio service in TTS only mode")
-        # If at least TTS exists, report ready
         if self.tts:
             self.status.set_ready()
         else:
             self.status.set_error('No TTS loaded')
 
     def handle_b64_audio(self, message):
-        """synthesizes speech, but instead of queuing for playback
-        returns it b64 encoded in the bus
-        allows 3rd party integrations to use OVOS as a TTS service
-        """
+        """OVOS-AUDIO-1 §3.4 remote-client rendering: synthesise and emit the
+        audio b64-encoded on 'ovos.audio.speech' instead of playing it."""
         sess = SessionManager.get(message)
         stopwatch = Stopwatch()
         stopwatch.start()
         utterance = message.data['utterance']
         listen = message.data.get("listen", False)
+        sentence = self.tts.validate_ssml(utterance)
 
         ctxt = self.tts._get_ctxt({"message": message})
-        wav, _ = self.tts.synth(utterance, ctxt)
-        # cast to str() to get a path, as it is a AudioFile object from tts cache
+        wav, _ = self.tts.synth(sentence, ctxt)
+        # wav is an AudioFile from the TTS cache; str() gives its path
         with open(str(wav), "rb") as f:
             audio = f.read()
 
         b64_audio = base64.b64encode(audio).decode("utf-8")
-        self.bus.emit(message.response({"audio": b64_audio,
-                                        "listen": listen,
-                                        'tts_id': self.tts.plugin_id,
-                                        "utterance": utterance}))
+        payload = {"audio": b64_audio,
+                   "listen": listen,
+                   'tts_id': self.tts.plugin_id,
+                   "utterance": utterance}
+        # The bus client's emit_legacy flag mirrors this onto the legacy
+        # speak:b64_audio.response; a hand-emitted legacy reply would go on the wire twice.
+        self.bus.emit(message.forward(SpecMessage.AUDIO_SPEECH, payload))
+        if listen:
+            # OVOS-AUDIO-1 §3.4: re-open the remote client's mic, after the audio
+            self.bus.emit(message.forward(SpecMessage.MIC_LISTEN))
 
         stopwatch.stop()
         report_timing(sess.session_id, stopwatch,
@@ -308,18 +289,15 @@ class PlaybackService(Thread):
 
     @require_default_session()
     def handle_speak(self, message):
-        """Handle "speak" message
+        # no new queue entries until this synthesis finishes
+        with self._pending_request(message) as arrived:
+            if arrived != self._stop_generation:
+                LOG.info("speech dropped, a stop arrived after it")
+                self._end_dropped(message)
+                return
 
-        Parse sentences and invoke text to speech service.
-        """
-        # NOTE: lock is needed to avoid race conditions,
-        # dont allow queuing until TTS synth finishes
-        with self.playback_lock:
-            # if the message is targeted and audio is not the target don't
-            # don't synthesise speech
             message.context = message.context or {}
 
-            # Get conversation ID
             if 'ident' in message.context:
                 LOG.warning("'ident' context metadata is deprecated, use session_id instead")
 
@@ -328,11 +306,11 @@ class PlaybackService(Thread):
             stopwatch = Stopwatch()
             stopwatch.start()
 
-            utterance = message.data['utterance']
+            utterance = message.data.get('utterance')
 
-            # allow dialog transformers to rewrite speech
             skill_id = message.data.get("meta", {}).get("skill") or message.context.get("skill_id")
             if skill_id and skill_id not in self.dialog_transform.blacklisted_skills:
+                dialog_lang = _session_lang(message) or sess.lang
                 utt2, message.context = self.dialog_transform.transform(dialog=utterance,
                                                                         context=message.context,
                                                                         sess=sess)
@@ -340,9 +318,26 @@ class PlaybackService(Thread):
                     LOG.debug(f"original dialog: {utterance}")
                     LOG.info(f"dialog transformed to: {utt2}")
                     utterance = utt2
+                    # a dialog transformer gets no data, so a translator names
+                    # the language of its text in the session it returns
+                    # (OVOS-TRANSFORM-1 §3.0, writeback to data.lang)
+                    new_lang = _session_lang(message)
+                    if new_lang and new_lang != dialog_lang:
+                        message.data["lang"] = new_lang
 
             listen = message.data.get('expect_response', False)
+            if arrived != self._stop_generation:
+                LOG.info("speech dropped, a stop arrived after it")
+                self._end_dropped(message)
+                return
+
             self.execute_tts(utterance, sess.session_id, listen, message)
+
+            if arrived != self._stop_generation:
+                LOG.info("speech dropped, a stop arrived during synthesis")
+                self.tts.playback.clear()
+                self._end_dropped(message)
+                return
 
             stopwatch.stop()
             plugin_id = self.tts.plugin_id if self.tts else ""
@@ -350,11 +345,32 @@ class PlaybackService(Thread):
                           {'utterance': utterance,
                            'tts': plugin_id})
 
+    @contextmanager
+    def _pending_request(self, message: Message):
+        """Mark a speech or sound request as waiting, then hold playback_lock
+        for it. Yields the stop generation that was current on arrival."""
+        token = object()
+        arrived = self._stop_generation
+        self._pending_requests.add(token)
+        try:
+            with self.playback_lock:
+                self._holder = (message, arrived)
+                try:
+                    yield arrived
+                finally:
+                    self._holder = None
+        finally:
+            self._pending_requests.discard(token)
+
+    def _end_dropped(self, message: Message):
+        """Tell the sender of a dropped request that no audio will play for it.
+        When audio still plays or waits, the playback thread sends the end
+        signal once the queue drains."""
+        if not self.is_speaking and self.tts.playback.queue.empty():
+            self.bus.emit(message.forward(SpecMessage.AUDIO_OUTPUT_ENDED))
+
     def _maybe_reload_tts(self):
-        """
-        Load TTS modules if not yet loaded or if configuration has changed.
-        Optionally pre-loads fallback TTS if configured
-        """
+        """(Re)load the TTS, and preload the fallback TTS, when their config changed."""
         if self.disable_reload:
             LOG.debug("skipping TTS reload")
             return
@@ -362,17 +378,13 @@ class PlaybackService(Thread):
         config = Configuration().get("tts", {})
         tts_m = config.get("module", "")
         ftts_m = config.get("fallback_module", "")
-        _tts_hash = hash(json.dumps(config.get(tts_m, {}),
-                                    sort_keys=True))
-        _ftts_hash = hash(json.dumps(config.get(ftts_m, {}),
-                                     sort_keys=True))
+        _tts_hash = tts_config_hash(config, tts_m)
+        _ftts_hash = tts_config_hash(config, ftts_m)
 
-        # update TTS object if configuration has changed
         if not self._tts_hash or self._tts_hash != _tts_hash:
             with self.lock:
                 if self.tts:
                     self.tts.shutdown()
-                # Create new tts instance
                 LOG.info("(re)loading TTS engine")
                 self.tts = TTSFactory.create(config)
                 self.tts.init(self.bus, self.playback_thread)
@@ -382,7 +394,6 @@ class PlaybackService(Thread):
             LOG.debug("skipping fallback TTS reload")
             return
 
-        # if fallback TTS is the same as main TTS dont load it
         if config.get("module", "") == config.get("fallback_module", "") or not config.get("fallback_module", ""):
             LOG.debug("Skipping fallback TTS init, fallback is empty or same as main TTS")
             return
@@ -396,31 +407,24 @@ class PlaybackService(Thread):
             with self.lock:
                 if self.fallback_tts:
                     self.fallback_tts.shutdown()
-                # Create new tts instance
+                    # _get_tts_fallback builds an engine only when there is none
+                    self.fallback_tts = None
                 LOG.info("(re)loading fallback TTS engine")
                 self._get_tts_fallback()
                 self._fallback_tts_hash = _ftts_hash
 
     def execute_tts(self, utterance, ident, listen=False, message: Message = None):
-        """Mute mic and start speaking the utterance using selected tts backend.
-
-        Args:
-            utterance:  The sentence to be spoken
-            ident:      Ident tying the utterance to the source query
-            listen:     True if a user response is expected
-        """
+        """Speak with the main TTS; on failure, with the fallback TTS."""
         LOG.info("Speak: " + utterance)
         with self.lock:
             try:
-                self.tts.execute(utterance, ident, listen,
-                                 message=message)  # accepts random kwargs
+                self.tts.execute(utterance, ident, listen, message=message)
             except Exception as e:
                 LOG.exception(f"TTS synth failed! {e}")
                 if self._tts_hash != self._fallback_tts_hash:
                     self.execute_fallback_tts(utterance, ident, listen, message)
 
     def _get_tts_fallback(self) -> Optional[TTS]:
-        """Lazily initializes the fallback TTS if needed."""
         if not self.fallback_tts:
             config = Configuration()
             engine = config.get('tts', {}).get("fallback_module", "")
@@ -435,22 +439,13 @@ class PlaybackService(Thread):
         return self.fallback_tts
 
     def execute_fallback_tts(self, utterance, ident, listen, message: Message = None):
-        """Speak utterance using fallback TTS if connection is lost.
-
-        Args:
-            utterance (str): sentence to speak
-            ident (str): interaction id for metrics
-            listen (bool): True if interaction should end with mycroft listening
-        """
         try:
             tts = self._get_tts_fallback()
             if tts is None:
                 LOG.error("No fallback TTS available and main TTS failed!")
                 return
             LOG.debug("TTS fallback, utterance : " + str(utterance))
-            tts.execute(utterance, ident, listen,
-                        message=message)  # accepts random kwargs
-            return
+            tts.execute(utterance, ident, listen, message=message)
         except Exception as e:
             LOG.error(e)
             LOG.exception(f"TTS FAILURE! utterance : {utterance}")
@@ -461,23 +456,32 @@ class PlaybackService(Thread):
             self.tts.playback._now_playing is not None
 
     def handle_speak_status(self, message: Message):
+        """OVOS-AUDIO-1 §5.3: answer a speaking-status query."""
+        # the query and the reply share one topic: skip our own replies
+        if "speaking" in message.data:
+            return
+        speaking = self.is_speaking
+        self.bus.emit(message.reply(SpecMessage.AUDIO_IS_SPEAKING,
+                                    {"speaking": speaking}))
+        # legacy reply topic: the bus bridge does not mirror it
         self.bus.emit(message.reply("mycroft.audio.is_speaking",
-                                    {"speaking": self.is_speaking}))
+                                    {"speaking": speaking}))
 
     def handle_stop(self, message: Message):
-        """Handle stop message.
-
-        Shutdown any speech.
-        """
-        # check PlaybackThread
-        if self.is_speaking:
-            self._last_stop_signal = time.time()
-            self.tts.playback.clear()  # Clear here to get instant stop
+        self._stop_generation += 1
+        stopping = self.is_speaking or bool(self._pending_requests)
+        # a request that is still waiting or in synthesis notices the new generation
+        self._pending_requests.clear()
+        holder = self._holder
+        # a holder from an older generation was pending when the stop arrived
+        if holder is not None and holder[1] != self._stop_generation:
+            self.tts.playback.cancel(holder[0])
+        if stopping:
+            self.tts.playback.clear()
             self.bus.emit(message.forward("mycroft.stop.handled", {"by": "TTS"}))
 
     @staticmethod
     def _resolve_sound_uri(uri: str) -> Optional[str]:
-        """ helper to resolve sound files full path"""
         if uri is None:
             return None
         if uri.startswith("snd/") or uri.startswith("snd\\"):
@@ -486,16 +490,12 @@ class PlaybackService(Thread):
                 return local_uri
         audio_file = resolve_resource_file(uri)
         if audio_file is None or not exists(audio_file):
-            raise FileNotFoundError(f"{audio_file} does not exist")
+            raise FileNotFoundError(f"could not resolve sound uri: {uri}")
         return audio_file
 
     @staticmethod
     def _path_from_hexdata(hex_audio, audio_ext=None) -> str:
-        """ hex_audio contains hex string encoded bytes
-         audio_ext if not provided assumed to be wav
-
-        recommended encoding via binascii.hexlify(byte_data).decode('utf-8')
-        """
+        """Write hex-encoded audio bytes to a temp file (default extension wav)."""
         fname = md5(hex_audio.encode("utf-8")).hexdigest()
         bindata = binascii.unhexlify(hex_audio)
         if not audio_ext:
@@ -509,9 +509,12 @@ class PlaybackService(Thread):
 
     @require_default_session()
     def handle_queue_audio(self, message):
-        """ Queue a sound file to play in speech thread
-         ensures it doesnt play over TTS """
-        with self.playback_lock:
+        """Queue a sound after the pending speech, so it never plays over TTS."""
+        with self._pending_request(message) as arrived:
+            if arrived != self._stop_generation:
+                LOG.info("sound dropped, a stop arrived after it")
+                self._end_dropped(message)
+                return
             viseme = message.data.get("viseme")
             audio_file = message.data.get("uri") or \
                          message.data.get("filename")  # backwards compat
@@ -521,31 +524,39 @@ class PlaybackService(Thread):
                 audio_file = self._path_from_hexdata(hex_audio, audio_ext)
 
             if not audio_file:
-                raise ValueError(f"message.data needs to provide 'uri' or 'binary_data': {message.data}")
-            audio_file = self._resolve_sound_uri(audio_file)
+                LOG.warning(f"{SpecMessage.AUDIO_QUEUE} message.data needs to provide "
+                            f"'uri' or 'binary_data': {message.data}")
+                return
+            try:
+                audio_file = self._resolve_sound_uri(audio_file)
+            except FileNotFoundError as e:
+                LOG.warning(f"{SpecMessage.AUDIO_QUEUE} could not resolve sound uri: {e}")
+                return
 
             listen = message.data.get("listen", False)
-
-            # expected queue contents: (data, visemes, listen, tts_id, message)
-            # a sound does not have a tts_id, assign that to "sounds"
+            # queue entries: (data, visemes, listen, tts_id, message)
             TTS.queue.put((str(audio_file), viseme, listen, "sounds", message))
 
     @require_default_session()
     def handle_instant_play(self, message):
-        """ play a sound file immediately (may play over TTS) """
+        """Play a sound at once, also over TTS."""
         audio_file = message.data.get("uri")
         hex_audio = message.data.get("binary_data")
         audio_ext = message.data.get("audio_ext")
         if hex_audio:
             audio_file = self._path_from_hexdata(hex_audio, audio_ext)
         if not audio_file:
-            raise ValueError(f"message.data needs to provide 'uri' or 'binary_data': {message.data}")
+            LOG.warning(f"{SpecMessage.AUDIO_PLAY_SOUND} message.data needs to provide "
+                        f"'uri' or 'binary_data': {message.data}")
+            return
 
-        audio_file = self._resolve_sound_uri(audio_file)
+        try:
+            audio_file = self._resolve_sound_uri(audio_file)
+        except FileNotFoundError as e:
+            LOG.warning(f"{SpecMessage.AUDIO_PLAY_SOUND} could not resolve sound uri: {e}")
+            return
 
-        # volume handling and audio service ducking
         ensure_volume = message.data.get("force_unmute", False)
-        duck_pulse_handled = bool(self.tts and self.tts.config.get("pulse_duck"))
         if ensure_volume:
             volume_poll: Message = self.bus.wait_for_response(Message("mycroft.volume.get"), timeout=0.3)
             volume = volume_poll.data.get("percent", 0) if volume_poll else 80
@@ -567,24 +578,21 @@ class PlaybackService(Thread):
             if muted:
                 self.bus.emit(Message("mycroft.volume.mute"))
 
+        # The bus bridge does not mirror derived '.response' topics, so a
+        # legacy 'mycroft.audio.play_sound' caller needs its own reply.
         self.bus.emit(message.response({}))
+        self.bus.emit(message.reply("mycroft.audio.play_sound.response", {}))
 
     def handle_get_languages_tts(self, message):
-        """
-        Handle a request for supported TTS languages
-        :param message: ovos.languages.tts request
-        """
         tts_langs = self.tts.available_languages or \
                     [self.config.get('lang') or 'en-us']
         LOG.debug(f"Got tts_langs: {tts_langs}")
         self.bus.emit(message.response({'langs': list(tts_langs)}))
 
     def shutdown(self):
-        """Shutdown the audio service cleanly.
-
-        Stop any playing audio and make sure threads are joined correctly.
-        """
         self.status.set_stopping()
+        if getattr(self, "installer", None):
+            self.installer.shutdown()
         if self.playback_thread:
             self.playback_thread.shutdown()
             self.playback_thread.join()
@@ -592,17 +600,17 @@ class PlaybackService(Thread):
             self.audio.shutdown()
 
     def init_messagebus(self):
-        """
-        Start speech related handlers.
-        """
         Configuration.set_config_update_handlers(self.bus)
-        self.bus.on('mycroft.stop', self.handle_stop)
-        self.bus.on('mycroft.audio.speech.stop', self.handle_stop)
-        self.bus.on('mycroft.audio.speak.status', self.handle_speak_status)
-        self.bus.on('mycroft.audio.queue', self.handle_queue_audio)
-        self.bus.on('mycroft.audio.play_sound', self.handle_instant_play)
-        self.bus.on('speak', self.handle_speak)
-        self.bus.on('speak:b64_audio', self.handle_b64_audio)
+        # Spec topics only: the bus client's modernize flag (OVOS_BUS_MODERNIZE)
+        # mirrors each legacy topic (mycroft.stop, speak, speak:b64_audio,
+        # mycroft.audio.*) onto its spec name. No legacy subscription exists here.
+        self.bus.on('ovos.stop', self.handle_stop)  # OVOS-STOP-1 §5.3
+        self.bus.on(SpecMessage.AUDIO_STOP, self.handle_stop)
+        self.bus.on(SpecMessage.AUDIO_IS_SPEAKING, self.handle_speak_status)
+        self.bus.on(SpecMessage.AUDIO_QUEUE, self.handle_queue_audio)
+        self.bus.on(SpecMessage.AUDIO_PLAY_SOUND, self.handle_instant_play)
+        self.bus.on(SpecMessage.SPEAK, self.handle_speak)
+        self.bus.on(SpecMessage.SPEAK_B64, self.handle_b64_audio)
         self.bus.on('ovos.languages.tts', self.handle_get_languages_tts)
         self.bus.on("opm.tts.query", self.handle_opm_tts_query)
         self.bus.on("opm.audio.query", self.handle_opm_audio_query)
