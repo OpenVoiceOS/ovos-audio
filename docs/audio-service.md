@@ -1,145 +1,108 @@
-# AudioService (Legacy)
+# Legacy audio service
 
-**Module:** `ovos_audio.audio.AudioService`
+<!-- agent-hint
+covers: the legacy media audio service, its backends, bus messages, ducking and settings
+source: ovos_audio/audio.py, ovos_audio/service.py
+generated: no
+verify: python3 docs/check_examples.py
+see: docs/configuration.md
+-->
 
-> **Deprecation notice:** `AudioService` and its backend plugin system are being superseded by `ovos-media`. New deployments should migrate to `ovos-media`. The legacy audio service can be disabled with `"enable_old_audioservice": false` in `mycroft.conf`.
+The legacy audio service plays music and streams for requests on `mycroft.audio.service.*`. It is a separate part of `ovos-audio`: speech and sounds do not need it.
 
-`AudioService` manages a set of audio playback backend plugins (e.g. VLC, MPV) and exposes media playback control over the MessageBus via the `mycroft.audio.service.*` event namespace.
+[ovos-media](https://github.com/OpenVoiceOS/ovos-media) is a separate service that replaces it. To use `ovos-media`, set `enable_old_audioservice` to `false` and run `ovos-media`. The [technical manual](https://openvoiceos.github.io/beta-technical-manual/ovos-media/) describes it.
 
----
+## Backends
 
-## Constructor
-
-```python
-AudioService(bus, autoload=True, disable_ocp=False, validate_source=True)
-```
-
-| Parameter | Description |
-|---|---|
-| `bus` | `MessageBusClient` instance |
-| `autoload` | If `True`, call `load_services()` immediately |
-| `disable_ocp` | Skip loading the `OCPAudioBackend` (classic OCP) |
-| `validate_source` | Only handle events from `session_id == "default"` |
-
-Config is read from `mycroft.conf` at `["Audio"]`.
-
----
-
-## Backend Loading
-
-`load_services()` uses `ovos-plugin-manager` to discover installed audio backend plugins:
-
-```python
-from ovos_plugin_manager.audio import find_audio_service_plugins, setup_audio_service
-```
-
-1. All discovered plugins except `ovos_common_play` are instantiated
-2. Local backends are listed before remote backends
-3. OCP (`OCPAudioBackend` from `ovos-plugin-common-play`) is loaded separately if not disabled
-4. The default backend is selected by matching `Audio.default-backend` config key against service names
-
-Backend plugins must implement `ovos_plugin_manager.templates.audio.AudioBackend` or `RemoteAudioBackend`.
-
-### Stream Extraction
-
-Before playback, tracks are passed through `load_stream_extractors()` (from `ovos-plugin-manager`) which converts URLs (e.g. YouTube) into direct playable stream URIs.
-
----
-
-## Playback Control
-
-### `play(tracks, prefered_service, repeat)`
-
-Selects a backend based on URI scheme priority and starts playback:
-
-1. Stop any current playback
-2. Run tracks through stream extractors
-3. Select backend: preferred → default → first match by URI scheme
-4. If no backend supports the URI, emit `ovos.common_play.media.state` with `INVALID_MEDIA`
-
-Track format:
-- `str` URI: `"https://example.com/song.mp3"`
-- `(uri, mime_type)` tuple: `("https://example.com/song.mp3", "audio/mpeg")`
-
----
-
-## Audio Ducking
-
-`AudioService` automatically lowers playback volume during speech and microphone recording, then restores it afterward.
-
-| Bus Event | Action |
-|---|---|
-| `ovos.audio.output.started` | Lower volume (TTS speaking) |
-| `ovos.audio.output.ended` | Restore volume |
-| `recognizer_loop:record_begin` | Lower volume (mic active) |
-| `recognizer_loop:record_end` | Restore volume (with 8 s speech-detection grace period) |
-| `ovos.utterance.handled` | Restore volume if not currently speaking |
-
----
-
-## Bus Events Handled
-
-| Event | Description |
-|---|---|
-| `mycroft.audio.service.play` | Start playback of a track list |
-| `mycroft.audio.service.queue` | Add tracks to current playlist (or start if nothing playing) |
-| `mycroft.audio.service.pause` | Pause current backend |
-| `mycroft.audio.service.resume` | Resume paused backend |
-| `mycroft.audio.service.stop` | Stop playback |
-| `ovos.stop` | Stop playback on the universal stop broadcast (OVOS-STOP-1 §5.3) |
-| `mycroft.audio.service.next` | Skip to next track |
-| `mycroft.audio.service.prev` | Skip to previous track |
-| `mycroft.audio.service.track_info` | Reply with current track metadata |
-| `mycroft.audio.service.list_backends` | Reply with dict of loaded backends |
-| `mycroft.audio.service.get_track_position` | Reply with `{"position": ms}` |
-| `mycroft.audio.service.set_track_position` | Seek to position in ms |
-| `mycroft.audio.service.get_track_length` | Reply with `{"length": ms}` |
-| `mycroft.audio.service.seek_forward` | Seek forward by `seconds` |
-| `mycroft.audio.service.seek_backward` | Seek backward by `seconds` |
-
-## Bus Events Emitted
-
-| Event | When |
-|---|---|
-| `mycroft.audio.playing_track` | A new track begins playing |
-| `mycroft.audio.queue_end` | Last track in queue finishes |
-| `mycroft.stop.handled` | After a stop request completes |
-| `ovos.common_play.media.state` | When no backend can play a URI (`INVALID_MEDIA` state) |
-
----
-
-## Configuration
+A backend is a plugin that plays a URI. The service finds the installed plugins of the entry point group `mycroft.plugin.audioservice`. Each block under `Audio.backends` makes one backend. The name of the block is the name of the backend:
 
 ```json
 {
   "enable_old_audioservice": true,
-  "disable_ocp": false,
   "Audio": {
-    "default-backend": "vlc",
+    "default-backend": "mpv",
     "backends": {
-      "OCP": {},
-      "vlc": {"active": true}
+      "mpv": {"type": "ovos_mpv", "active": true}
     }
   }
 }
 ```
 
-| Key | Default | Description |
-|---|---|---|
-| `enable_old_audioservice` | `true` | Enable legacy AudioService (will default to `false` in future) |
-| `disable_ocp` | `false` | Disable the OCP backend within AudioService |
-| `Audio.default-backend` | `""` | Preferred backend name |
-| `Audio.backends` | `{}` | Per-backend configuration dicts |
+The default `mycroft.conf` of `ovos-config` has the blocks `mpv`, `vlc`, `simple` and `OCP`, and `mpv` is the default backend. Your blocks add to these.
 
----
+| Package | `type` |
+| :--- | :--- |
+| `ovos-media-plugin-cli` | `ovos_cli` |
+| `ovos-media-plugin-mpv` | `ovos_mpv` |
+| `ovos-media-plugin-spotify` | `ovos_spotify` |
+| `ovos-media-plugin-chromecast` | `ovos_chromecast` |
+| `ovos-media-plugin-vlc` | `ovos_vlc` |
 
-## `wait_for_load(timeout)`
+The [`extras` group](configuration.md#what-the-extras-group-installs) installs the first four.
+
+The service also loads OCP, which has its own bus API. OCP comes from `ovos-plugin-common-play`. The service loads it when the package is installed and `disable_ocp` is `false`. See the [OCP page](https://openvoiceos.github.io/beta-technical-manual/ocp-audio-plugin/) of the manual.
+
+## Which backend plays
+
+When the service starts a playback, it reads the type (the scheme) of the first URI. Then it sends each URI through the stream extractors of `ovos-plugin-manager`, which turn a page address into a stream address. It selects a backend that supports the type:
+
+1. The backend whose name is in `data.utterance`.
+2. The backend of `Audio.default-backend`. When no backend has that name, the first one that loaded.
+3. The first backend that supports the type, in the order in which the service loaded the backends.
+
+When no backend supports the type, the service sends `ovos.common_play.media.state` with the state for invalid media.
+
+## Messages that it handles
+
+| Topic | Handler | Effect |
+| :--- | :--- | :--- |
+| `mycroft.audio.service.play` | `_play` | Play `data.tracks`. `data.repeat` repeats them |
+| `mycroft.audio.service.queue` | `_queue` | Add `data.tracks`, or play them when no backend is active |
+| `mycroft.audio.service.pause` | `_pause` | Pause |
+| `mycroft.audio.service.resume` | `_resume` | Resume |
+| `mycroft.audio.service.stop` | `_stop` | Stop |
+| `ovos.stop` | `_stop` | Stop |
+| `mycroft.audio.service.next` | `_next` | Next track |
+| `mycroft.audio.service.prev` | `_prev` | Previous track |
+| `mycroft.audio.service.track_info` | `_track_info` | Reply on `mycroft.audio.service.track_info_reply` |
+| `mycroft.audio.service.list_backends` | `_list_backends` | Reply with each backend |
+| `mycroft.audio.service.set_track_position` | `_set_track_position` | Seek to `data.position`, in milliseconds |
+| `mycroft.audio.service.get_track_position` | `_get_track_position` | Reply with `position`, in milliseconds |
+| `mycroft.audio.service.get_track_length` | `_get_track_length` | Reply with `length`, in milliseconds |
+| `mycroft.audio.service.seek_forward` | `_seek_forward` | Seek forward `data.seconds` |
+| `mycroft.audio.service.seek_backward` | `_seek_backward` | Seek backward `data.seconds` |
+| `ovos.audio.output.started` | `_lower_volume_on_speak` | Lower the volume |
+| `ovos.audio.output.ended` | `_restore_volume_on_speak` | Restore the volume |
+| `recognizer_loop:record_begin` | `_lower_volume_on_record` | Lower the volume |
+| `recognizer_loop:record_end` | `_restore_volume_after_record` | Restore the volume when no speech follows |
+| `ovos.utterance.handled` | `_restore_volume_on_handled` | Restore the volume when no speech plays |
+
+A track is a URI, or a pair of a URI and a MIME type. When the service starts a playback, it drops the MIME type. When `mycroft.audio.service.queue` adds tracks to an active backend, the backend gets them unchanged: the service runs no stream extractor and does not drop the MIME type. A stop within one second of the start of a playback has no effect.
+
+The service ignores these messages from a session other than `default`, unless [`validate_source`](playback-service.md#use-from-python) is `False`.
+
+It also sends `mycroft.audio.playing_track` for each next track, `mycroft.audio.queue_end` after the last one, and `mycroft.stop.handled` after it stops a backend.
+
+## Ducking
+
+The service lowers the volume of the active backend during speech and during a recording. After a recording, it waits eight seconds for speech. When none comes, it restores the volume.
+
+## Use from Python
 
 ```python
-ready = audio_service.wait_for_load(timeout=180)
+AudioService(bus, autoload=True, disable_ocp=False, validate_source=True)
 ```
 
-Blocks until all backend plugins have been loaded. Returns `True` if loading completed within the timeout.
+| Parameter | Effect |
+| :--- | :--- |
+| `bus` | Bus client |
+| `autoload` | Load the backends in the constructor |
+| `disable_ocp` | Do not load OCP |
+| `validate_source` | Handle only the session `default` |
+
+`wait_for_load()` returns `True` when the backends are loaded. It waits for at most 180 seconds.
+
+[Issue 86](https://github.com/OpenVoiceOS/ovos-audio/issues/86) reports tracks that end early with the VLC and mpv backends.
 
 ---
-[← tts.md](tts.md) · [Home](index.md) · [transformers.md →](transformers.md)
+[← Prev](transformers.md) · [Home](index.md)

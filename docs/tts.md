@@ -1,126 +1,77 @@
-# TTS and PlaybackThread
+# TTS and the playback queue
 
----
+<!-- agent-hint
+covers: the TTS factory, the playback thread, queue entries, signals, ducking and mouth movements
+source: ovos_audio/playback.py, ovos_audio/tts.py
+generated: no
+verify: python3 docs/check_examples.py
+see: docs/playback-service.md, docs/transformers.md
+-->
 
-## TTSFactory
+This page tells how audio goes from the TTS plugin to the speaker.
 
-**Module:** `ovos_audio.tts.TTSFactory`
+## TTS plugins
 
-Thin wrapper around `OVOSTTSFactory` from `ovos-plugin-manager`.
+`ovos_audio.tts.TTSFactory` is a small wrapper of the factory of `ovos-plugin-manager`. It reads `tts.module` and builds that plugin. The [technical manual](https://openvoiceos.github.io/beta-technical-manual/tts-plugins/) lists TTS plugins.
 
-```python
-from ovos_audio.tts import TTSFactory
+## The playback queue
 
-tts = TTSFactory.create()          # reads config from mycroft.conf
-tts = TTSFactory.create(config)    # use a specific config dict
-```
+One `PlaybackThread` reads `TTS.queue` and plays one entry at a time. Speech and queued sounds use this queue, so they do not play at the same time. `ovos.audio.play_sound` does not use it.
 
-`TTSFactory.create()` resolves `config["tts"]["module"]` to an installed TTS plugin entry point and instantiates it. The returned object is a `TTS` instance from `ovos_plugin_manager.templates.tts`.
-
-After creation, the TTS must be initialised with the bus and playback thread:
-
-```python
-tts.init(bus, playback_thread)
-```
-
----
-
-## PlaybackThread
-
-**Module:** `ovos_audio.playback.PlaybackThread`
-
-A daemon `Thread` that consumes entries from `TTS.queue` (a `Queue`) and plays them sequentially. All TTS output and queued sounds pass through this thread to ensure they never overlap.
-
-### Queue Entry Format
+A queue entry is a tuple:
 
 ```python
-(audio_path: str, visemes: list, listen: bool, tts_id: str, message: Message)
+(audio_path, visemes, listen, tts_id, message)
 ```
 
-- `audio_path`: path to the synthesized WAV/MP3 file
-- `visemes`: list of `(phoneme, timestamp)` pairs for mouth animation. `None` if unavailable
-- `listen`: `True` if the microphone should be activated after playback
-- `tts_id`: identifier of the TTS plugin that produced the audio. `"sounds"` for queued sound files
-- `message`: originating `speak` message for context forwarding
+| Item | Content |
+| :--- | :--- |
+| `audio_path` | The audio file |
+| `visemes` | Mouth movements, or nothing |
+| `listen` | Open the microphone after the audio |
+| `tts_id` | Plugin, voice and language of the audio, or `sounds` for a queued sound |
+| `message` | The request |
 
-### Lifecycle
+For each entry, the thread does these steps:
 
-```
-PlaybackThread.run()
-  └── loop:
-        dequeue entry → _play()
-            ├── on_start()         → begin_audio()  → emit ovos.audio.output.started
-            ├── TTSTransformersService.transform()   (post-process wav)
-            ├── emit recognizer_loop:utterance_start
-            ├── play_audio(path)   (subprocess via ovos_utils.sound)
-            ├── show_visemes()     (if enclosure set)
-            └── on_end(listen)     → end_audio()    → emit ovos.audio.output.ended
-                                                     → emit ovos.mic.listen  (if listen=True)
-```
+1. When the queue was idle before this entry, it sends `ovos.audio.output.started`.
+2. It runs the [TTS transformers](transformers.md) on the file.
+3. It sends `recognizer_loop:utterance_start`.
+4. It plays the file and sends the mouth movements.
+5. When the queue is empty, it sends `ovos.audio.output.ended`. When this last entry has `listen`, it then sends `ovos.mic.listen`.
 
-### OCP Integration
+The thread reads `listen` from the last entry only. A question that has more audio behind it in the queue does not open the microphone.
 
-When `tts.ocp_cork` or `tts.ocp_duck` is set in config, `begin_audio()` and `end_audio()` emit the corresponding OCP control events:
+## Streaming engines
 
-| Config key | `begin_audio` emits | `end_audio` emits |
-|---|---|---|
-| `ocp_cork: true` | `ovos.common_play.cork` | `ovos.common_play.uncork` |
-| `ocp_duck: true` | `ovos.common_play.duck` | `ovos.common_play.unduck` |
+A streaming TTS plugin with `enable_streaming` can play its audio itself, while it synthesizes. That audio does not go through the queue: the plugin sends the start and end signals, and TTS transformers do not run on it.
 
-If `pulse_duck: true`, no bus events are emitted. Ducking is handled at the OS PulseAudio level.
+For a streamed sentence, the plugin also sends `ovos.common_play.duck` and `ovos.common_play.unduck`, unless `tts.pulse_duck` is `true`. It does not read `ocp_cork` or `ocp_duck`. A fallback plugin reads `pulse_duck` only from its own block in `tts`.
 
-### G2P Integration
+## Ducking
 
-If a G2P (Grapheme-to-Phoneme) plugin is configured (`g2p.module` in `mycroft.conf`), `PlaybackThread` loads it at startup. When viseme data is not provided by the TTS plugin, the G2P plugin generates visemes from the utterance text for mouth animations.
+These keys under `tts` control what happens to other media while the playback queue plays:
+
+| Key | At the start of speech | At the end of speech |
+| :--- | :--- | :--- |
+| `ocp_cork` | `ovos.common_play.cork` | `ovos.common_play.uncork` |
+| `ocp_duck` | `ovos.common_play.duck` | `ovos.common_play.unduck` |
+
+`ocp_cork` has priority over `ocp_duck`. With `pulse_duck`, the service sends none of these messages. It starts the player with the PulseAudio role `phone`, and PulseAudio does the ducking.
+
+The legacy audio service also lowers its own backend during speech. See [legacy audio service](audio-service.md#ducking).
+
+## Mouth movements
+
+When the TTS plugin gives no visemes, a grapheme-to-phoneme plugin can make them from the text. Set it with `g2p.module`:
 
 ```json
 {
-  "g2p": {
-    "module": "ovos-g2p-plugin-mimic"
-  }
+  "g2p": {"module": "ovos-g2p-plugin-mimic"}
 }
 ```
 
-### Key Methods
-
-| Method | Description |
-|---|---|
-| `set_bus(bus)` | Attach a bus instance (also propagated to `TTSTransformersService`) |
-| `clear_queue()` | Drain the queue and terminate any playing subprocess |
-| `clear()` | Alias for `clear_queue()` |
-| `pause()` | Stop current playback and block the queue |
-
-| Method | Description |
-|---|---|
-| `resume()` | Resume a paused playback |
-| `stop()` | Terminate thread and clear queue |
-| `shutdown()` | Alias for `stop()` |
-| `show_visemes(pairs)` | Send viseme data to enclosure (if enclosure is set) |
-
-### Properties
-
-| Property | Type | Description |
-|---|---|---|
-| `is_running` | `bool` | True if started and not terminated |
-| `_now_playing` | `tuple \| None` | The currently dequeued entry |
+`ovos-g2p-plugin-mimic` is part of the package `ovos-tts-plugin-mimic`. The thread loads the plugin at start. When the load fails, speech still plays.
 
 ---
-
-## Bus Events Emitted by PlaybackThread
-
-| Event | When |
-|---|---|
-| `ovos.audio.output.started` | Playback of a batch of queued audio begins |
-| `ovos.audio.output.ended` | Playback of a batch of queued audio ends |
-| `recognizer_loop:utterance_start` | Each individual utterance starts playing |
-| `ovos.mic.listen` | After speech ends when `listen=True` |
-
-| Event | When |
-|---|---|
-| `ovos.common_play.cork` | Before speech if `ocp_cork=True` |
-| `ovos.common_play.uncork` | After speech if `ocp_cork=True` |
-| `ovos.common_play.duck` | Before speech if `ocp_duck=True` |
-| `ovos.common_play.unduck` | After speech if `ocp_duck=True` |
-
----
-[← playback-service.md](playback-service.md) · [Home](index.md) · [audio-service.md →](audio-service.md)
+[← Prev](playback-service.md) · [Home](index.md) · [Next →](transformers.md)

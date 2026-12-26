@@ -1,141 +1,82 @@
 # ovos-audio
 
-`ovos-audio` is the audio daemon for OpenVoiceOS. It handles text-to-speech (TTS) synthesis and sound playback, and it runs as a background service that connects to the OVOS MessageBus.
+<!-- agent-hint
+covers: what ovos-audio does, how to install it, how to start it, and where the pages are
+source: pyproject.toml, ovos_audio/__main__.py, ovos_audio/service.py
+generated: no
+verify: python3 docs/check_examples.py
+see: docs/index.md
+-->
 
-_________
+`ovos-audio` is the audio output service of [OpenVoiceOS](https://github.com/OpenVoiceOS). It connects to the OVOS messagebus. It turns text into speech with a text-to-speech (TTS) plugin, and it plays speech and sounds in order. It also has a legacy media audio service that plays music and streams through backend plugins.
 
 ## Install
 
 ```bash
-pip install ovos-audio[extras]
+uv pip install --prerelease=allow "ovos-audio[extras]"
 ```
 
-The `extras` group installs this package with the default plugins. Without it, you must install and configure TTS modules yourself, as described below.
+`--prerelease=allow` is necessary: the stable release on PyPI does not subscribe to `ovos.utterance.speak`, `ovos.audio.queue` and `ovos.audio.play_sound`, which these pages use.
 
-_________
+The `extras` group adds TTS plugins, a dialog normalizer and media backends. [Configuration](docs/configuration.md#what-the-extras-group-installs) lists them. Without the group, install a TTS plugin yourself.
+
+Playback needs an audio player program on the system, for example SoX (`play`), `pw-play`, `paplay`, `aplay` or `mpg123`.
+
+## Start
+
+Start an OVOS messagebus first. Then start the service:
+
+```bash
+ovos-audio
+```
+
+The command takes no options. To test speech, send one sentence from Python:
+
+```python
+from ovos_bus_client import Message, MessageBusClient
+
+bus = MessageBusClient()
+bus.run_in_thread()
+bus.connected_event.wait()
+bus.emit(Message("ovos.utterance.speak", {"utterance": "Hello from OpenVoiceOS."}))
+bus.close()
+```
 
 ## Configuration
 
-`ovos-audio` reads its settings from `mycroft.conf`.
-
-```javascript
-{
-
-  // Text to Speech parameters
-  "tts": {
-    "module": "ovos-tts-plugin-server",
-    "fallback_module": "ovos-tts-plugin-mimic",
-    "ovos-tts-plugin-mimic": {
-        "voice": "ap"
-    }
-  },
-
-  // File locations of sounds to play for system events
-  "sounds": {
-    "start_listening": "snd/start_listening.wav",
-    "end_listening": "snd/end_listening.wav",
-    "acknowledge": "snd/acknowledge.mp3",
-    "error": "snd/error.mp3"
-  },
-
-  // Mechanism used to play WAV audio files
-  "play_wav_cmdline": "paplay %1 --stream-name=mycroft-voice",
-
-  // Mechanism used to play MP3 audio files
-  "play_mp3_cmdline": "mpg123 %1",
-
-  // Mechanism used to play OGG audio files
-  "play_ogg_cmdline": "ogg123 -q %1"
-}
-```
-_________
-
-## Persona Support
-
-`ovos-audio` supports dialog-transformer plugins that rewrite generated speech to match a tone or persona. See the [technical manual's dialog transformers page](https://openvoiceos.github.io/beta-technical-manual/dialog-transformers/) for the full transformer chain and priority rules.
-
-For example, [ovos-solver-plugin-openai-persona](https://github.com/OpenVoiceOS/ovos-solver-plugin-openai-persona) rewrites text before synthesis, based on a persona string. Sample personas:
-
-- `"rewrite the text as if you were explaining it to a 5-year-old"`
-- `"rewrite the text as if it was an angry old man speaking"`
-- `"Add more 'dude'ness to it"`
-
-Example input and output with the "explain to a 5-year-old" persona:
-
-- **Input:** `"Quantum mechanics is a branch of physics that describes the behavior of particles at the smallest scales."`
-- **Output:** `"Quantum mechanics is like a special kind of science that helps us understand really tiny things."`
-
-To enable the plugin, add this to `mycroft.conf`:
+The service reads `mycroft.conf`. This example selects a TTS plugin and a second plugin that speaks when the first one fails:
 
 ```json
-"dialog_transformers": {
-    "ovos-dialog-transformer-openai-plugin": {
-        "rewrite_prompt": "rewrite the text as if you were explaining it to a 5-year-old"
-    }
-}
-```
-
-_____
-
-## Using Legacy AudioService
-
-The legacy audio service handles audio playback through the old Mycroft API. See the implementation in [mycroft-core](https://github.com/MycroftAI/mycroft-core/blob/dev/mycroft/skills/audioservice.py) and [ovos-bus-client](https://github.com/OpenVoiceOS/ovos-bus-client/blob/dev/ovos_bus_client/apis/ocp.py).
-
-By default, OCP delegates to the legacy audio service when needed, so no action is required. If you disable OCP, this API becomes the sole media playback provider.
-
-> **Note:** once `ovos-media` is released, OCP and this API will be disabled by default and deprecated.
-
-See [docs/audio-service.md](docs/audio-service.md) for the module reference, and the [technical manual's OCP audio plugin page](https://openvoiceos.github.io/beta-technical-manual/ocp-audio-plugin/) for how OCP relates to this subsystem.
-
-```javascript
 {
-    "enable_old_audioservice": true,
-    "disable_ocp": true,
-    "Audio": {
-        "default-backend": "vlc",
-        "backends": {
-          "simple": {
-            "type": "ovos_audio_simple",
-            "active": true
-          },
-          "vlc": {
-            "type": "ovos_vlc",
-            "active": true
-          }
-        }
-    }
-  },
+  "tts": {
+    "module": "ovos-tts-plugin-server",
+    "fallback_module": "ovos-tts-plugin-phoonnx"
+  }
 }
 ```
 
-Legacy backend plugins:
-- [ovos-vlc-plugin](https://github.com/OpenVoiceOS/ovos-vlc-plugin)
-- [ovos-audio-plugin-simple](https://github.com/OpenVoiceOS/ovos-audio-plugin-simple) (no HTTPS support)
-- [ovos-audio-plugin-mpv](https://github.com/OpenVoiceOS/ovos-audio-plugin-mpv) (recommended default)
-- [ovos-media-plugin-chromecast](https://github.com/OpenVoiceOS/ovos-media-plugin-chromecast)
-- [ovos-media-plugin-spotify](https://github.com/OpenVoiceOS/ovos-media-plugin-spotify)
+The default configuration of `ovos-config` selects `ovos-tts-plugin-server`. That plugin sends the text to a TTS server over the network.
 
-**About OCP:**
+## Documentation
 
-- OCP was developed for `mycroft-core` under the legacy audio service system.
-- OCP is always the default audio plugin, unless `"disable_ocp": true` is set in the config.
-- OCP uses the legacy API internally to delegate playback when the GUI is unavailable, or when configured to do so.
-- OCP does not support old Mycroft CommonPlay skills. The `"ocp_legacy"` pipeline in `ovos-core` handles that instead.
-- [ovos-media](https://github.com/OpenVoiceOS/ovos-media) will fully replace OCP in `ovos-audio` 1.0.0.
+| Page | What you get there |
+| :--- | :--- |
+| [Configuration](docs/configuration.md) | Each key that the service reads, and the plugins of the `extras` group |
+| [Bus API](docs/bus-api.md) | The messages that the service receives and sends |
+| [Playback service](docs/playback-service.md) | Startup, fallback TTS, stop, and use from Python |
+| [TTS and the playback queue](docs/tts.md) | The queue that plays speech and sounds, and audio ducking |
+| [Transformers](docs/transformers.md) | Plugins that change the text before TTS or the audio after it |
+| [Legacy audio service](docs/audio-service.md) | Media backends and their bus messages |
+| [OVOS technical manual: audio service](https://openvoiceos.github.io/beta-technical-manual/audio-service/) | How this service fits into OpenVoiceOS |
 
-_________
+[docs/index.md](docs/index.md) shows the path of one sentence through the service.
 
-## Related Projects
+## Related projects
 
-- [ovos-media](https://github.com/OpenVoiceOS/ovos-media), the replacement for OCP and the legacy audio service
-- [ovos-core](https://github.com/OpenVoiceOS/ovos-core), the assistant core that starts and manages `ovos-audio`
-- [ovos-plugin-manager](https://github.com/OpenVoiceOS/ovos-plugin-manager), plugin discovery for TTS, G2P, and audio backends
-- [ovos-bus-client](https://github.com/OpenVoiceOS/ovos-bus-client), the MessageBus client used to communicate with `ovos-audio`
-
-See [docs/index.md](docs/index.md) for a full architecture overview.
-
-_________
+- [ovos-media](https://github.com/OpenVoiceOS/ovos-media), a separate media service that replaces the legacy audio service
+- [ovos-plugin-manager](https://github.com/OpenVoiceOS/ovos-plugin-manager), which finds and loads the plugins
+- [ovos-bus-client](https://github.com/OpenVoiceOS/ovos-bus-client), the messagebus client
 
 ## License
 
-`ovos-audio` is licensed under the [Apache License 2.0](LICENSE).
+[Apache License 2.0](LICENSE).
