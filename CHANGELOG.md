@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.3.6a2](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.6a2) (2026-12-26)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.6a1...2.3.6a2)
+
+**Merged pull requests:**
+
+- docs: rewrite the README and add a docs folder [\#297](https://github.com/OpenVoiceOS/ovos-audio/pull/297) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.3.6a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.3.6a1) (2026-12-23)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.3.5a1...2.3.6a1)
@@ -320,10 +328,6 @@
 ## [2.1.1a2](https://github.com/OpenVoiceOS/ovos-audio/tree/2.1.1a2) (2026-07-17)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-audio/compare/2.1.1a1...2.1.1a2)
-
-**Merged pull requests:**
-
-- refactor: consume transformer runner services from ovos-plugin-manager [\#175](https://github.com/OpenVoiceOS/ovos-audio/pull/175) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.1.1a1](https://github.com/OpenVoiceOS/ovos-audio/tree/2.1.1a1) (2026-06-28)
 
