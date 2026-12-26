@@ -101,7 +101,9 @@ A stop on `ovos.stop` or `ovos.audio.stop` does these things when audio plays or
 
 For a dropped request, the service sends no `ovos.mic.listen`. It sends `ovos.audio.output.ended` when no other audio plays or waits, so a sender that waits for the end continues.
 
-A stop does not end the audio that a TTS engine streams (`enable_streaming`). The engine plays the text to the end. Then it opens the microphone, when the request asked to listen. See [streaming engines](tts.md#streaming-engines).
+A stop of the audio that plays does not cancel its listen signal. When that audio is the last audio of a request that asked to listen, the service sends `ovos.mic.listen` after the stop. [Issue 294](https://github.com/OpenVoiceOS/ovos-audio/issues/294) covers this.
+
+A stop does not end the audio that a TTS engine streams (`enable_streaming`). The engine plays the text to the end. Then it opens the microphone, when the request asked to listen. See [streaming engines](tts.md#streaming-engines). [Issue 295](https://github.com/OpenVoiceOS/ovos-audio/issues/295) covers this.
 
 A request that arrives after the stop plays. A stop has an effect on all sessions: [issue 265](https://github.com/OpenVoiceOS/ovos-audio/issues/265).
 

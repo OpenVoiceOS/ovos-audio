@@ -54,13 +54,13 @@ The default `mycroft.conf` of `ovos-config` sets `tts.module` to `ovos-tts-plugi
 
 ## Changes while the service runs
 
-The service builds the TTS engine again when `tts.module` or the block of that plugin changes. It does the same for a preloaded fallback plugin. The shutdown of the old engine also stops the playback thread. Speech and queued sounds then do not play. Restart the service after one of these changes.
+The service builds the TTS engine again when `tts.module` or the block of that plugin changes. It does the same for a preloaded fallback plugin. The shutdown of the old engine also stops the playback thread. Speech and queued sounds then do not play. Restart the service after one of these changes. [Issue 296](https://github.com/OpenVoiceOS/ovos-audio/issues/296) covers this.
 
 It reads `pulse_duck`, `ocp_cork` and `ocp_duck` for each playback. It reads `g2p`, the `Audio` section, `enable_old_audioservice`, `disable_ocp` and the transformer sections at start only. Restart the service after you change one of them. [Issue 118](https://github.com/OpenVoiceOS/ovos-audio/issues/118) covers the transformer sections.
 
 ## Sound files
 
-A request can name a sound with a URI. A URI that starts with `snd/` names a file of this package first. These files are in the package:
+The `uri` of a request is a file path. The service does not accept a scheme such as `file://` or `http://`. A path that starts with `snd/` names a file of this package first. These files are in the package:
 
 | Packaged file |
 | :--- |
@@ -69,7 +69,7 @@ A request can name a sound with a URI. A URI that starts with `snd/` names a fil
 | `error.mp3` |
 | `start_listening.wav` |
 
-For any other URI, `ovos-utils` looks for a file at that path, then in `~/.mycroft`, then in the `data_dir` folder, then in its own resources. Last, it looks in the resources of `ovos-workshop`, `ovos-gui` and a `mycroft` package, when they are installed. The service logs a warning and plays nothing when it finds no file.
+For any other path, `ovos-utils` looks for a file at that path, then in `~/.mycroft`, then in the `data_dir` folder, then in its own resources. Last, it looks in the resources of `ovos-workshop`, `ovos-gui` and a `mycroft` package, when they are installed. The service logs a warning and plays nothing when it finds no file.
 
 ## Audio players
 

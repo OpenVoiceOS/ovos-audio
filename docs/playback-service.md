@@ -22,7 +22,7 @@ The service does these steps:
 
 ## The path of a speech request
 
-The service synthesizes one request at a time. For each `ovos.utterance.speak`:
+The service synthesizes one `ovos.utterance.speak` request at a time. For each request:
 
 1. It waits for the request before it to finish.
 2. It runs the [dialog transformers](transformers.md), when the request names a skill in `data.meta.skill` or `context.skill_id`.
@@ -30,7 +30,7 @@ The service synthesizes one request at a time. For each `ovos.utterance.speak`:
 
 The TTS plugin takes the language from the session of the message. After a translation by a dialog transformer, the plugin can get the language of the original text: [issue 284](https://github.com/OpenVoiceOS/ovos-audio/issues/284).
 
-A [stop](bus-api.md#stop) that arrives during these steps drops the request. It does not end audio that a [streaming engine](tts.md#streaming-engines) plays.
+A [stop](bus-api.md#stop) that arrives during these steps drops the request. It does not end audio that a [streaming engine](tts.md#streaming-engines) plays: [issue 295](https://github.com/OpenVoiceOS/ovos-audio/issues/295).
 
 ## Fallback TTS
 
