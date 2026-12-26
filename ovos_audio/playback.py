@@ -11,10 +11,57 @@ from ovos_spec_tools import SpecMessage
 from ovos_config import Configuration
 from ovos_plugin_manager.g2p import OVOSG2PFactory
 from ovos_plugin_manager.templates.g2p import OutOfVocabulary, Grapheme2PhonemePlugin
-from ovos_plugin_manager.templates.tts import TTS, TTSContext
+from ovos_plugin_manager.templates.tts import StreamingTTSCallbacks, TTS, TTSContext
 from ovos_utils.log import LOG
 from ovos_utils.sound import play_audio, get_sound_duration
 from time import time
+
+
+class StreamingPlayback(StreamingTTSCallbacks):
+    """OPM's player for one request. Only the synthesis thread writes and
+    closes stdin, so a stop can interrupt a blocked write or wait."""
+
+    def __init__(self, callbacks):
+        super().__init__(callbacks.bus, callbacks.play_args, callbacks.config)
+        self.cancelled = False
+        self.ended = False
+
+    def cancel(self):
+        self.cancelled = True
+        process = self._process
+        if process is not None:
+            process.terminate()
+
+    def stream_start(self, message=None):
+        if self.cancelled:
+            return
+        super().stream_start(message)
+        if self.cancelled:  # stop during player startup
+            self.cancel()
+
+    def stream_chunk(self, chunk):
+        if self.cancelled:
+            return
+        try:
+            super().stream_chunk(chunk)
+        except BrokenPipeError:
+            if not self.cancelled:
+                raise
+
+    def stream_stop(self, listen=False, message=None):
+        if self._process is None:
+            return
+        # Decide whether to listen only after the player has drained. A stop
+        # can still arrive after the last chunk, while wait() blocks.
+        try:
+            self._process.stdin.close()
+        except BrokenPipeError:
+            if not self.cancelled:
+                raise
+        self._process.wait()
+        self._process = None
+        super().stream_stop(listen and not self.cancelled, message)
+        self.ended = True
 
 
 class PlaybackThread(Thread):
