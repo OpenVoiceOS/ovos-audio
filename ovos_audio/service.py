@@ -441,6 +441,9 @@ class PlaybackService(Thread):
             tts.execute(utterance, ident, listen, message=message)
         finally:
             tts.callbacks = callbacks
+            # Opening the WAV can fail after stream_start, before OPM's cleanup.
+            # stream_stop is a no-op if the player has already been reaped.
+            holder.stream.stream_stop(message=message)
 
     def execute_tts(self, utterance, ident, listen=False, message: Message = None):
         """Speak with the main TTS; on failure, with the fallback TTS."""

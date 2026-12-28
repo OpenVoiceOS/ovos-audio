@@ -679,6 +679,23 @@ class TestStopStreamingTTS(unittest.TestCase):
         self.assertEqual(self.seen, [SpecMessage.AUDIO_OUTPUT_STARTED, "ovos.common_play.unduck",
                                      SpecMessage.AUDIO_OUTPUT_ENDED, SpecMessage.MIC_LISTEN])
 
+    def test_wav_open_failure_reaps_player_before_fallback(self):
+        callbacks = self.svc.tts.callbacks
+        self.svc._tts_hash = "main"
+        self.svc.fallback_tts = MagicMock()
+
+        at_fallback = []
+        self.svc.fallback_tts.execute.side_effect = lambda *args, **kwargs: at_fallback.append(
+            (self.player.stdin.close.called, self.player.wait.called, self.svc.tts.callbacks))
+        with patch("ovos_plugin_manager.templates.tts.open", side_effect=OSError("cannot create WAV")):
+            self.speak("fail")
+
+        self.assertEqual(at_fallback, [(True, True, callbacks)])
+        self.player.stdin.close.assert_called_once_with()
+        self.player.wait.assert_called_once_with()
+        self.assertEqual(self.seen, [SpecMessage.AUDIO_OUTPUT_STARTED,
+                                     "ovos.common_play.unduck", SpecMessage.AUDIO_OUTPUT_ENDED])
+
     def test_stop_during_a_write_does_not_start_the_fallback(self):
         writing = Event()
 
