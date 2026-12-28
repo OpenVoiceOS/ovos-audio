@@ -30,7 +30,7 @@ The service synthesizes one `ovos.utterance.speak` request at a time. For each r
 
 The TTS plugin takes the language from the session of the message. After a translation by a dialog transformer, the plugin can get the language of the original text: [issue 284](https://github.com/OpenVoiceOS/ovos-audio/issues/284).
 
-A [stop](bus-api.md#stop) that arrives during these steps drops the request. It does not end audio that a [streaming engine](tts.md#streaming-engines) plays: [issue 295](https://github.com/OpenVoiceOS/ovos-audio/issues/295).
+A [stop](bus-api.md#stop) that arrives during these steps drops the request. It also stops the default player of a [streaming engine](tts.md#streaming-engines).
 
 ## Fallback TTS
 

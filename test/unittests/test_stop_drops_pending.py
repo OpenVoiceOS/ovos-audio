@@ -603,6 +603,129 @@ class TestStopBetweenTwoChunksOfTheTemplate(BlockingPlayerCase):
         self.assertEqual(self.played[1:], ["marker.wav"])
 
 
+class TestStopStreamingTTS(unittest.TestCase):
+    """Use OPM's streaming template and callbacks, with a fake player process."""
+
+    def setUp(self):
+        from ovos_plugin_manager.templates.tts import (
+            TTS,
+            StreamingTTS,
+            StreamingTTSCallbacks,
+        )
+
+        between_chunks = self.between_chunks = Event()
+        resume = self.resume = Event()
+
+        class Engine(StreamingTTS):
+            plugin_id = "test-streaming-tts"
+
+            def shutdown(self):
+                # The template's destructor stops the class-wide playback thread.
+                pass
+
+            async def stream_tts(self, sentence, **kwargs):
+                yield b"first"
+                if sentence == "interrupt":
+                    between_chunks.set()
+                    resume.wait(5)
+                yield b"last"
+
+        bus = FakeBus()
+        self.seen = []
+        for topic in (SpecMessage.AUDIO_OUTPUT_STARTED, SpecMessage.AUDIO_OUTPUT_ENDED,
+                      SpecMessage.MIC_LISTEN, "ovos.common_play.unduck"):
+            bus.on(topic, lambda m: self.seen.append(m.msg_type))
+        for name in ("queue", "playback"):
+            self.addCleanup(setattr, TTS, name, getattr(TTS, name))
+        playback = MagicMock(_now_playing=None)
+        playback.queue.empty.return_value = True
+        engine = Engine(config={"enable_streaming": True, "enable_cache": False})
+        engine.init(bus, playback, callbacks=StreamingTTSCallbacks(bus, play_args=["player"]))
+        self.svc = make_service(bus, engine)
+        self.player, self.next_player = MagicMock(), MagicMock()
+        popen = patch("ovos_plugin_manager.templates.tts.subprocess.Popen",
+                      side_effect=[self.player, self.next_player])
+        popen.start()
+        self.addCleanup(popen.stop)
+
+    def speak(self, text):
+        self.svc.handle_speak(Message(SpecMessage.SPEAK, {"utterance": text,
+                                                          "expect_response": True}))
+
+    def interrupt(self, text, ready):
+        handler = Thread(target=self.speak, args=(text,), daemon=True)
+        handler.start()
+        try:
+            self.assertTrue(ready.wait(5))
+            self.svc.handle_stop(Message(SpecMessage.AUDIO_STOP))
+            self.player.terminate.assert_called_once_with()
+        finally:
+            self.resume.set()
+            handler.join(5)
+        self.assertFalse(handler.is_alive())
+        self.player.wait.assert_called_once_with()
+        self.assertEqual(self.seen, [SpecMessage.AUDIO_OUTPUT_STARTED,
+                                     "ovos.common_play.unduck", SpecMessage.AUDIO_OUTPUT_ENDED])
+
+    def test_stop_between_chunks_then_speak_again(self):
+        self.interrupt("interrupt", self.between_chunks)
+        self.player.stdin.write.assert_called_once_with(b"first")
+
+        self.seen.clear()
+        self.speak("next")
+        self.next_player.terminate.assert_not_called()
+        self.assertEqual([c.args[0] for c in self.next_player.stdin.write.call_args_list],
+                         [b"first", b"last"])
+        self.assertEqual(self.seen, [SpecMessage.AUDIO_OUTPUT_STARTED, "ovos.common_play.unduck",
+                                     SpecMessage.AUDIO_OUTPUT_ENDED, SpecMessage.MIC_LISTEN])
+
+    def test_wav_open_failure_reaps_player_before_fallback(self):
+        callbacks = self.svc.tts.callbacks
+        self.svc._tts_hash = "main"
+        self.svc.fallback_tts = MagicMock()
+
+        at_fallback = []
+        self.svc.fallback_tts.execute.side_effect = lambda *args, **kwargs: at_fallback.append(
+            (self.player.stdin.close.called, self.player.wait.called, self.svc.tts.callbacks))
+        with patch("ovos_plugin_manager.templates.tts.open", side_effect=OSError("cannot create WAV")):
+            self.speak("fail")
+
+        self.assertEqual(at_fallback, [(True, True, callbacks)])
+        self.player.stdin.close.assert_called_once_with()
+        self.player.wait.assert_called_once_with()
+        self.assertEqual(self.seen, [SpecMessage.AUDIO_OUTPUT_STARTED,
+                                     "ovos.common_play.unduck", SpecMessage.AUDIO_OUTPUT_ENDED])
+
+    def test_stop_during_a_write_does_not_start_the_fallback(self):
+        writing = Event()
+
+        def write(chunk):
+            writing.set()
+            self.resume.wait(5)
+            raise BrokenPipeError
+
+        self.player.stdin.write.side_effect = write
+        self.player.stdin.close.side_effect = BrokenPipeError
+        self.svc._tts_hash = "main"
+        self.svc.fallback_tts = MagicMock()
+        self.interrupt("write", writing)
+        self.svc.fallback_tts.execute.assert_not_called()
+
+    def test_stop_while_the_fallback_player_drains(self):
+        draining = Event()
+
+        def wait():
+            draining.set()
+            self.resume.wait(5)
+
+        self.player.wait.side_effect = wait
+        self.svc._tts_hash = "main"
+        self.svc.fallback_tts = self.svc.tts
+        self.svc.tts = MagicMock(playback=self.svc.fallback_tts.playback)
+        self.svc.tts.execute.side_effect = RuntimeError("main TTS unavailable")
+        self.interrupt("drain", draining)
+
+
 class TestTargetedStopSequence(unittest.TestCase):
     """What ovos-core sends for a targeted stop (ovos-core#1083): the
     forwarded utterance as `ovos.audio.stop` with the skill id, one more

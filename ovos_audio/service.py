@@ -3,6 +3,7 @@ import json
 import os
 import warnings
 from contextlib import contextmanager
+from dataclasses import dataclass
 from hashlib import md5
 from os.path import exists
 from queue import Queue
@@ -15,6 +16,7 @@ from ovos_bus_client import Message, MessageBusClient
 from ovos_bus_client.session import SessionManager
 from ovos_config.config import Configuration
 from ovos_plugin_manager.g2p import get_g2p_lang_configs, get_g2p_supported_langs, get_g2p_module_configs
+from ovos_plugin_manager.templates.tts import StreamingTTS, StreamingTTSCallbacks
 from ovos_plugin_manager.tts import TTS
 from ovos_plugin_manager.tts import get_tts_supported_langs, get_tts_lang_configs, get_tts_module_configs
 from ovos_spec_tools import SpecMessage, standardize_lang
@@ -26,7 +28,7 @@ from ovos_utils.skill_installer import ServiceInstaller
 from ovos_utils.sound import play_audio
 
 from ovos_audio.audio import AudioService
-from ovos_audio.playback import PlaybackThread
+from ovos_audio.playback import PlaybackThread, StreamingPlayback
 from ovos_audio.transformers import DialogTransformersService
 from ovos_audio.tts import TTSFactory
 from ovos_audio.utils import report_timing, require_default_session
@@ -88,6 +90,13 @@ def _session_lang(message: Message) -> Optional[str]:
     return standardize_lang(lang) if lang else None
 
 
+@dataclass
+class _PlaybackRequest:
+    message: Message
+    generation: int
+    stream: StreamingPlayback | None = None
+
+
 class PlaybackService(Thread):
     def __init__(self, ready_hook=on_ready, error_hook=on_error,
                  stopping_hook=on_stopping, alive_hook=on_alive,
@@ -117,7 +126,7 @@ class PlaybackService(Thread):
         # bumped by every stop; a request that arrived under an older value is dropped
         self._stop_generation = 0
         self._pending_requests = set()
-        # (message, stop generation on arrival) of the request that holds playback_lock
+        # request that holds playback_lock
         self._holder = None
         self.validate_source = validate_source
 
@@ -336,7 +345,9 @@ class PlaybackService(Thread):
             if arrived != self._stop_generation:
                 LOG.info("speech dropped, a stop arrived during synthesis")
                 self.tts.playback.clear()
-                self._end_dropped(message)
+                # A stream sends its own end signal when the player exits.
+                if not self._holder.stream or not self._holder.stream.ended:
+                    self._end_dropped(message)
                 return
 
             stopwatch.stop()
@@ -354,7 +365,7 @@ class PlaybackService(Thread):
         self._pending_requests.add(token)
         try:
             with self.playback_lock:
-                self._holder = (message, arrived)
+                self._holder = _PlaybackRequest(message, arrived)
                 try:
                     yield arrived
                 finally:
@@ -413,13 +424,36 @@ class PlaybackService(Thread):
                 self._get_tts_fallback()
                 self._fallback_tts_hash = _ftts_hash
 
+    def _execute_engine(self, tts, utterance, ident, listen, message):
+        holder = self._holder
+        # Leave custom playback callbacks and the normal queue path alone.
+        if (holder is None or holder.message is not message or not isinstance(tts, StreamingTTS)
+                or not tts.config.get("enable_streaming")
+                or type(getattr(tts, "callbacks", None)) is not StreamingTTSCallbacks):
+            return tts.execute(utterance, ident, listen, message=message)
+
+        callbacks = tts.callbacks
+        holder.stream = StreamingPlayback(callbacks)
+        if holder.generation != self._stop_generation:
+            return
+        tts.callbacks = holder.stream
+        try:
+            tts.execute(utterance, ident, listen, message=message)
+        finally:
+            tts.callbacks = callbacks
+            # Opening the WAV can fail after stream_start, before OPM's cleanup.
+            # stream_stop is a no-op if the player has already been reaped.
+            holder.stream.stream_stop(message=message)
+
     def execute_tts(self, utterance, ident, listen=False, message: Message = None):
         """Speak with the main TTS; on failure, with the fallback TTS."""
         LOG.info("Speak: " + utterance)
         with self.lock:
             try:
-                self.tts.execute(utterance, ident, listen, message=message)
+                self._execute_engine(self.tts, utterance, ident, listen, message)
             except Exception as e:
+                if self._holder and self._holder.stream and self._holder.stream.cancelled:
+                    return
                 LOG.exception(f"TTS synth failed! {e}")
                 if self._tts_hash != self._fallback_tts_hash:
                     self.execute_fallback_tts(utterance, ident, listen, message)
@@ -445,7 +479,7 @@ class PlaybackService(Thread):
                 LOG.error("No fallback TTS available and main TTS failed!")
                 return
             LOG.debug("TTS fallback, utterance : " + str(utterance))
-            tts.execute(utterance, ident, listen, message=message)
+            self._execute_engine(tts, utterance, ident, listen, message)
         except Exception as e:
             LOG.error(e)
             LOG.exception(f"TTS FAILURE! utterance : {utterance}")
@@ -474,8 +508,10 @@ class PlaybackService(Thread):
         self._pending_requests.clear()
         holder = self._holder
         # a holder from an older generation was pending when the stop arrived
-        if holder is not None and holder[1] != self._stop_generation:
-            self.tts.playback.cancel(holder[0])
+        if holder is not None and holder.generation != self._stop_generation:
+            if holder.stream:
+                holder.stream.cancel()
+            self.tts.playback.cancel(holder.message)
         if stopping:
             self.tts.playback.clear()
             self.bus.emit(message.forward("mycroft.stop.handled", {"by": "TTS"}))
