@@ -5,7 +5,7 @@ import warnings
 from contextlib import contextmanager
 from hashlib import md5
 from os.path import exists
-from queue import Queue
+from queue import Empty, Queue
 from tempfile import gettempdir
 from threading import Thread, Lock
 from typing import Optional
@@ -369,6 +369,59 @@ class PlaybackService(Thread):
         if not self.is_speaking and self.tts.playback.queue.empty():
             self.bus.emit(message.forward(SpecMessage.AUDIO_OUTPUT_ENDED))
 
+    @staticmethod
+    def _shutdown_tts(tts: TTS):
+        """Shut down a replaced TTS engine without stopping the shared playback thread.
+
+        ``TTS.shutdown()`` calls ``self.stop()``, which invokes
+        ``TTS.playback.stop()`` and permanently sets ``_terminated`` on the
+        shared ``PlaybackThread``. ``TTS.__del__()`` also calls ``shutdown()``
+        during garbage collection. Neutralizing ``stop`` on the retired
+        instance avoids clearing the class attribute ``TTS.playback`` (which
+        concurrent handlers read without holding ``self.lock``), and
+        neutralizing ``shutdown`` on real instances afterwards prevents
+        ``__del__()`` from stopping playback later.
+        """
+        if isinstance(tts, TTS):
+            tts.stop = lambda: None
+        try:
+            tts.shutdown()
+        finally:
+            if isinstance(tts, TTS) and "shutdown" not in tts.__dict__:
+                tts.shutdown = lambda: None
+
+    def _ensure_playback_thread(self):
+        """Replace ``self.playback_thread`` if it was stopped or died."""
+        if not isinstance(self.playback_thread, PlaybackThread):
+            return
+        old = self.playback_thread
+        if not old._terminated and (old.ident is None or old.is_alive()):
+            return
+
+        old_queue = old.queue
+        old._terminated = True
+        old._do_playback.set()
+        # Detach the retired thread from the shared queue so old.__del__() ->
+        # shutdown() -> clear_queue() cannot wipe the replacement queue.
+        old.queue = Queue()
+        if old.ident is not None:
+            old.join(timeout=3)
+
+        new_queue = Queue()
+        new_thread = PlaybackThread(new_queue, self.bus)
+        new_thread.enclosure = old.enclosure
+        TTS.queue = new_queue
+        TTS.playback = new_thread
+        self.playback_thread = new_thread
+
+        while True:
+            try:
+                new_queue.put_nowait(old_queue.get_nowait())
+            except Empty:
+                break
+
+        new_thread.start()
+
     def _maybe_reload_tts(self):
         """(Re)load the TTS, and preload the fallback TTS, when their config changed."""
         if self.disable_reload:
@@ -384,7 +437,8 @@ class PlaybackService(Thread):
         if not self._tts_hash or self._tts_hash != _tts_hash:
             with self.lock:
                 if self.tts:
-                    self.tts.shutdown()
+                    self._shutdown_tts(self.tts)
+                self._ensure_playback_thread()
                 LOG.info("(re)loading TTS engine")
                 self.tts = TTSFactory.create(config)
                 self.tts.init(self.bus, self.playback_thread)
@@ -406,9 +460,10 @@ class PlaybackService(Thread):
                 self._fallback_tts_hash != _ftts_hash:
             with self.lock:
                 if self.fallback_tts:
-                    self.fallback_tts.shutdown()
+                    self._shutdown_tts(self.fallback_tts)
                     # _get_tts_fallback builds an engine only when there is none
                     self.fallback_tts = None
+                self._ensure_playback_thread()
                 LOG.info("(re)loading fallback TTS engine")
                 self._get_tts_fallback()
                 self._fallback_tts_hash = _ftts_hash
