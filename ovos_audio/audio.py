@@ -251,17 +251,20 @@ class AudioService:
         def restore_volume(msg=message):
             if self.volume_is_low and self.current:
                 LOG.debug('restoring volume')
+                self.volume_is_low = False
                 self.current.restore_volume()
 
         if self.current:
             self.bus.on('recognizer_loop:speech.recognition.unknown',
                         restore_volume)
-            speak_msg_detected = self.bus.wait_for_message(SpecMessage.SPEAK,
-                                                           timeout=8.0)
-            if not speak_msg_detected:
-                restore_volume()
-            self.bus.remove('recognizer_loop:speech.recognition.unknown',
-                            restore_volume)
+            try:
+                speak_msg_detected = self.bus.wait_for_message(SpecMessage.SPEAK,
+                                                               timeout=8.0)
+                if not speak_msg_detected:
+                    restore_volume()
+            finally:
+                self.bus.remove('recognizer_loop:speech.recognition.unknown',
+                                restore_volume)
         else:
             LOG.debug("No audio service to restore volume of")
 
