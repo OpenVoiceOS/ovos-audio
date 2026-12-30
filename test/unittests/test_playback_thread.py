@@ -95,6 +95,16 @@ class TestClearQueue(unittest.TestCase):
         # Should not raise
         t.clear_queue()
 
+    def test_clear_queue_does_not_block_on_empty_race(self):
+        q = MagicMock()
+        q.empty.side_effect = [False, True]
+        q.get_nowait.side_effect = queue.Empty()
+        q.get.side_effect = AssertionError("clear_queue must use get_nowait to avoid blocking")
+        t = _make_thread(q=q)
+        t.p = None
+        t.clear_queue()
+        q.get_nowait.assert_called_once()
+
 
 class TestBeginAudio(unittest.TestCase):
 
@@ -297,6 +307,42 @@ class TestStopShutdown(unittest.TestCase):
         t.stop = MagicMock()
         t.shutdown()
         t.stop.assert_called_once()
+
+    def test_stop_unblocks_paused_thread(self):
+        import threading
+        import time
+
+        entered_wait = threading.Event()
+        q = MagicMock()
+        q.empty.return_value = True
+
+        def fake_get(timeout=None):
+            time.sleep(0.01)
+            raise queue.Empty()
+
+        q.get.side_effect = fake_get
+        q.get_nowait.side_effect = queue.Empty()
+        t = _make_thread(q=q)
+        orig_wait = t._do_playback.wait
+
+        def tracked_wait(timeout=None):
+            if not t._do_playback.is_set():
+                entered_wait.set()
+            return orig_wait(timeout)
+
+        t._do_playback.wait = tracked_wait
+        t.start()
+        self.assertTrue(orig_wait(timeout=2), "PlaybackThread never entered running state")
+        t.pause()
+        self.assertTrue(entered_wait.wait(timeout=3), "Thread never blocked on _do_playback.wait()")
+        t.stop()
+        t.join(timeout=2)
+        deadlocked = t.is_alive()
+        if deadlocked:
+            # Unblock daemon thread so test teardown does not hang
+            t._do_playback.set()
+            t.join(timeout=2)
+        self.assertFalse(deadlocked, "PlaybackThread deadlocked in stop() while paused")
 
 
 class TestBlink(unittest.TestCase):
