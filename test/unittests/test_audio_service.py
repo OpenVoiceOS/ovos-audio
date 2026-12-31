@@ -281,6 +281,43 @@ class TestAudioDucking(unittest.TestCase):
         svc._lower_volume_on_speak()
         self.assertFalse(svc.volume_is_low)
 
+    def test_restore_volume_after_record_resets_flag_on_timeout(self):
+        svc = self._svc_with_current()
+        svc.volume_is_low = True
+        with patch.object(svc.bus, "wait_for_message", return_value=None):
+            svc._restore_volume_after_record()
+        svc.current.restore_volume.assert_called_once()
+        self.assertFalse(svc.volume_is_low)
+        # Subsequent speech must duck again
+        svc._lower_volume_on_speak()
+        svc.current.lower_volume.assert_called_once()
+        self.assertTrue(svc.volume_is_low)
+
+    def test_restore_volume_after_record_resets_flag_on_unknown_speech(self):
+        svc = self._svc_with_current()
+        svc.volume_is_low = True
+
+        def emit_unknown(*_args, **_kwargs):
+            from ovos_bus_client.message import Message
+            svc.bus.emit(Message("recognizer_loop:speech.recognition.unknown"))
+            return None
+
+        with patch.object(svc.bus, "wait_for_message", side_effect=emit_unknown):
+            svc._restore_volume_after_record()
+        svc.current.restore_volume.assert_called_once()
+        self.assertFalse(svc.volume_is_low)
+
+    def test_restore_volume_after_record_removes_listener_on_exception(self):
+        svc = self._svc_with_current()
+        svc.volume_is_low = True
+        with patch.object(svc.bus, "wait_for_message", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                svc._restore_volume_after_record()
+        self.assertEqual(
+            svc.bus.ee.listeners("recognizer_loop:speech.recognition.unknown"),
+            [],
+        )
+
 
 # ---------------------------------------------------------------------------
 # _stop() guard
