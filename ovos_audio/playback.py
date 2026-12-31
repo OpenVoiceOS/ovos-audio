@@ -57,8 +57,11 @@ class PlaybackThread(Thread):
 
     def clear_queue(self):
         """Remove all pending playbacks."""
-        while not self.queue.empty():
-            self.queue.get()
+        while True:
+            try:
+                self.queue.get_nowait()
+            except Empty:
+                break
         try:
             self.p.terminate()
         except Exception:
@@ -201,6 +204,7 @@ class PlaybackThread(Thread):
     def stop(self):
         self._now_playing = None
         self._terminated = True
+        self._do_playback.set()
         self.clear_queue()
 
     def shutdown(self):
